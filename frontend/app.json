@@ -1,0 +1,31 @@
+{
+  "expo": {
+    "name": "Todo list",
+    "slug": "todo-mobile",
+    "version": "1.0.0",
+    "scheme": "todomobile",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#ffffff"
+      }
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "local"
+      }
+    }
+  }
+}

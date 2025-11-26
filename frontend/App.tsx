@@ -1,0 +1,2318 @@
+console.log(">>> App loaded");
+import { StatusBar } from "expo-status-bar";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ActivityIndicator,
+  FlatList,
+  Modal,
+  PanResponder,
+  Pressable,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  TouchableWithoutFeedback,
+  View,
+  useWindowDimensions
+} from "react-native";
+import {
+  API_URL,
+  AuthUser,
+  Todo,
+  createTodo,
+  deleteTodo,
+  fetchTodos,
+  fetchStats,
+  loginUser,
+  registerUser,
+  setAuthUser,
+  StatsResponse,
+  updateTodo
+} from "./src/api";
+
+type CalendarDay = {
+  iso: string;
+  label: string;
+  isCurrentMonth: boolean;
+};
+
+const WEEKDAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+const WEEKDAY_INDEXES = WEEKDAY_LABELS.map((_, index) => index);
+
+const formatDate = (date: Date) => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
+
+const parseISODate = (value: string) => {
+  const [year, month, day] = value.split("-").map((part) => parseInt(part, 10));
+  return new Date(year, month - 1, day);
+};
+
+const startOfMonth = (date: Date) =>
+  new Date(date.getFullYear(), date.getMonth(), 1);
+
+const startOfWeek = (date: Date) => {
+  const result = new Date(date);
+  const day = result.getDay();
+  result.setDate(result.getDate() - day);
+  result.setHours(0, 0, 0, 0);
+  return result;
+};
+
+const addDays = (date: Date, amount: number) => {
+  const result = new Date(date);
+  result.setDate(result.getDate() + amount);
+  return result;
+};
+
+const addMonths = (date: Date, amount: number) =>
+  new Date(date.getFullYear(), date.getMonth() + amount, 1);
+
+const buildCalendarDays = (monthStart: Date): CalendarDay[] => {
+  const firstGridDay = startOfWeek(monthStart);
+  return Array.from({ length: 42 }, (_, idx) => {
+    const cellDate = addDays(firstGridDay, idx);
+    return {
+      iso: formatDate(cellDate),
+      label: `${cellDate.getDate()}`,
+      isCurrentMonth: cellDate.getMonth() === monthStart.getMonth()
+    };
+  });
+};
+
+const formatDisplayDate = (isoDate: string) => {
+  const date = parseISODate(isoDate);
+  return date.toLocaleDateString(undefined, {
+    weekday: "long",
+    month: "long",
+    day: "numeric"
+  });
+};
+
+const formatMonthYear = (date: Date) =>
+  date.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+
+const generateWeeklyGroup = () =>
+  `grp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+
+const isDatePast = (isoDate: string) => {
+  const target = parseISODate(isoDate);
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return target.getTime() < todayStart.getTime();
+};
+
+const clampScoreValue = (value: number, max: number) => {
+  if (max <= 0) {
+    return 0;
+  }
+  return Math.max(0, Math.min(max, Math.round(value)));
+};
+
+const getBaseTarget = (scoreMax: number) => {
+  if (scoreMax <= 0) {
+    return 0;
+  }
+  const raw = Math.ceil(scoreMax * 0.6);
+  return Math.min(scoreMax, Math.max(0, raw));
+};
+
+const getScoreStatusMessage = (score: number, scoreMax: number) => {
+  if (scoreMax <= 0) {
+    return "Set a max score to start tracking progress.";
+  }
+  const cappedScore = clampScoreValue(score, scoreMax);
+  const baseTarget = getBaseTarget(scoreMax);
+  if (cappedScore < baseTarget) {
+    const remaining = baseTarget - cappedScore;
+    return `Keep going—${remaining} more point${remaining === 1 ? "" : "s"} to hit today's goal.`;
+  }
+
+  const bonusCapacity = Math.max(0, scoreMax - baseTarget);
+  if (bonusCapacity === 0) {
+    return "You did what you had to do!";
+  }
+  const extra = Math.min(cappedScore, scoreMax) - baseTarget;
+  if (extra <= 0) {
+    return "You did what you had to do!";
+  }
+  const fraction = extra / bonusCapacity;
+  if (fraction >= 1) {
+    return "You absolutely nailed every bonus point!";
+  }
+  if (fraction >= 0.75) {
+    return "Incredible work—you almost maxed the bonus!";
+  }
+  if (fraction >= 0.5) {
+    return "You're going way above the baseline—keep it rolling!";
+  }
+  if (fraction >= 0.25) {
+    return "You did a little more than you should have—good job!";
+  }
+  return "Bonus mode unlocked—keep pushing for extra credit!";
+};
+
+type ScoreSliderProps = {
+  value: number;
+  max: number;
+  baseTarget: number;
+  disabled?: boolean;
+  onChange: (value: number) => void;
+  onComplete: (value: number) => void;
+};
+
+type CandlePoint = {
+  date: string;
+  open: number;
+  close: number;
+  high: number;
+  low: number;
+  hasData: boolean;
+  isToday: boolean;
+  dayScore?: number;
+  dayMax?: number;
+};
+
+const CandlestickChart: React.FC<{
+  series: CandlePoint[];
+  height?: number;
+  onSelectDay?: (date: string) => void;
+}> = ({ series, height, onSelectDay }) => {
+  const { width: screenWidth } = useWindowDimensions();
+  const chartHeight = height ?? 180;
+  const verticalPadding = 8;
+  const innerHeight = Math.max(chartHeight - verticalPadding * 2, 1);
+  const [tooltip, setTooltip] = useState<{
+    point: CandlePoint;
+    left: number;
+    top: number;
+  } | null>(null);
+  const minVal = Math.min(...series.map((c) => c.low));
+  const maxVal = Math.max(...series.map((c) => c.high));
+  const span = Math.max(maxVal - minVal, 0);
+  // Keep a 5% headroom on both ends so the overall score never sits on the edge
+  const baseForPadding =
+    span === 0 ? Math.max(Math.abs(maxVal), Math.abs(minVal), 1) : span;
+  const padding = baseForPadding * 0.05;
+  const displayMin = minVal - padding;
+  const displayMax = maxVal + padding;
+  const range = Math.max(displayMax - displayMin, 0.0001);
+  const contentWidth = Math.max(screenWidth - 40, 260); // use more of the row
+  const yAxisSpace = 52; // y-axis width + margin tweak
+  const chartWidth = Math.max(series.length * 20, contentWidth - yAxisSpace + 16);
+  const slotWidth = Math.max(chartWidth / Math.max(series.length, 1), 18);
+  const candleWidth = Math.min(Math.max(slotWidth * 0.8, 14), 38);
+  const wickLeft = (candleWidth - 2) / 2;
+  const candleRadius = Math.min(6, candleWidth / 2);
+
+  const tickCount = 5;
+  const tickStep = range / (tickCount - 1);
+  const tickValues = Array.from({ length: tickCount }, (_, idx) => displayMax - idx * tickStep);
+
+  const valueToY = (val: number) => {
+    const clamped = Math.min(Math.max(val, displayMin), displayMax);
+    return (
+      verticalPadding +
+      (innerHeight - ((clamped - displayMin) / range) * innerHeight)
+    );
+  };
+  const startDateLabel = series[0]?.date;
+  const endDateLabel = series[series.length - 1]?.date;
+
+  return (
+    <View style={styles.chartWrapper}>
+      <View
+        style={[
+          styles.yAxis,
+          {
+            height: chartHeight,
+            paddingVertical: verticalPadding,
+            position: "relative"
+          }
+        ]}
+      >
+        {tickValues.map((val, idx) => {
+          const labelTop = Math.max(0, valueToY(val) - 10);
+          return (
+            <Text
+              key={idx}
+              style={[
+                styles.yAxisLabel,
+                { position: "absolute", top: labelTop }
+              ]}
+            >
+              {val.toFixed(2)}
+            </Text>
+          );
+        })}
+      </View>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.chartScrollContent}
+      >
+        <View>
+          <View
+            style={[
+              styles.chartTrack,
+              {
+                height: chartHeight,
+                width: chartWidth,
+                paddingVertical: verticalPadding
+              }
+            ]}
+          >
+            {tooltip && (
+              <TouchableWithoutFeedback onPress={() => setTooltip(null)}>
+                <View style={styles.chartDismissLayer} />
+              </TouchableWithoutFeedback>
+            )}
+            {series.map((candle, index) => {
+              const highY = valueToY(candle.high);
+              const lowY = valueToY(candle.low);
+              const openY = valueToY(candle.open);
+              const closeY = valueToY(candle.close);
+              const wickHeight = Math.max(4, lowY - highY);
+              const bodyTop = Math.min(openY, closeY);
+              const bodyHeight = Math.max(6, Math.abs(closeY - openY));
+              const color = !candle.hasData
+                ? "#94a3b8"
+                : candle.close >= candle.open
+                ? "#15803d"
+                : "#b91c1c";
+              const centerX = index * slotWidth + slotWidth / 2;
+              return (
+                <View
+                  key={candle.date}
+                  style={[
+                    styles.candleContainer,
+                    {
+                      marginLeft: 0,
+                      height: chartHeight,
+                      width: slotWidth
+                    }
+                  ]}
+                >
+                <TouchableOpacity
+                  activeOpacity={0.9}
+                  onPress={() =>
+                    setTooltip({
+                      point: candle,
+                        left: centerX,
+                        top: Math.max(4, Math.min(highY, lowY) - 16)
+                      })
+                    }
+                  >
+                    <View
+                      style={[
+                        styles.candleWick,
+                        {
+                          top: highY,
+                          height: wickHeight,
+                          backgroundColor: color,
+                          left: wickLeft
+                        }
+                      ]}
+                    />
+                    <View
+                      style={[
+                        styles.candleBody,
+                        {
+                          top: bodyTop,
+                          height: bodyHeight,
+                          backgroundColor: candle.hasData ? color : "#e5e7eb",
+                          borderColor: candle.hasData
+                            ? color === "#15803d"
+                              ? "#0f5132"
+                              : "#7f1d1d"
+                            : "#cbd5e1",
+                          borderWidth: 1,
+                          width: candleWidth,
+                          borderRadius: candleRadius,
+                          left: (slotWidth - candleWidth) / 2
+                        }
+                      ]}
+                    />
+                  </TouchableOpacity>
+                </View>
+              );
+            })}
+            {tooltip && (
+              <View
+                style={[
+                  styles.chartTooltip,
+                  {
+                    left: Math.max(
+                      4,
+                      Math.min(chartWidth - 160, tooltip.left - 80)
+                    ),
+                    top: Math.max(4, tooltip.top)
+                  }
+                ]}
+              >
+                <Text style={styles.chartTooltipTitle}>{tooltip.point.date}</Text>
+                {tooltip.point.hasData && tooltip.point.dayMax !== undefined ? (
+                  <Text style={styles.chartTooltipText}>
+                    Day score: {tooltip.point.dayScore ?? 0}/{tooltip.point.dayMax}
+                  </Text>
+                ) : (
+                  <Text style={styles.chartTooltipText}>No score recorded</Text>
+                )}
+                <Text style={styles.chartTooltipText}>
+                  Overall: {tooltip.point.open.toFixed(2)} →{" "}
+                  {tooltip.point.close.toFixed(2)} (
+                  {tooltip.point.close - tooltip.point.open >= 0 ? "+" : ""}
+                  {(tooltip.point.close - tooltip.point.open).toFixed(2)})
+                </Text>
+                <View style={styles.chartTooltipActions}>
+                  <Pressable
+                    onPress={() => {
+                      setTooltip(null);
+                      if (onSelectDay) {
+                        onSelectDay(tooltip.point.date);
+                      }
+                    }}
+                    style={({ pressed }) => [
+                      styles.chartTooltipPrimary,
+                      pressed && styles.chartTooltipPrimaryPressed
+                    ]}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.chartTooltipPrimaryText}>View day</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setTooltip(null)}
+                    style={({ pressed }) => [
+                      styles.chartTooltipClose,
+                      pressed && styles.chartTooltipClosePressed
+                    ]}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.chartTooltipCloseText}>Close</Text>
+                  </Pressable>
+                </View>
+              </View>
+            )}
+          </View>
+          <View style={[styles.chartXAxisLabels, { width: chartWidth }]}>
+            <Text style={styles.chartXAxisText}>{startDateLabel}</Text>
+            <Text style={styles.chartXAxisText}>{endDateLabel}</Text>
+          </View>
+        </View>
+      </ScrollView>
+    </View>
+  );
+};
+
+const ScoreSlider: React.FC<ScoreSliderProps> = ({
+  value,
+  max,
+  baseTarget,
+  disabled,
+  onChange,
+  onComplete
+}) => {
+  const [trackWidth, setTrackWidth] = useState(0);
+  const safeMax = Math.max(0, max);
+  const safeBaseTarget = Math.min(Math.max(baseTarget, 0), safeMax);
+  const hasBonus = safeMax > 0 && safeBaseTarget < safeMax;
+  const baseVisualRatio = hasBonus ? 0.8 : 1;
+  const bonusVisualRatio = hasBonus ? 1 - baseVisualRatio : 0;
+
+  const convertRatioToValue = useCallback(
+    (ratio: number) => {
+      if (safeMax === 0) {
+        return 0;
+      }
+      const clampedRatio = Math.max(0, Math.min(1, ratio));
+      if (!hasBonus || clampedRatio <= baseVisualRatio || bonusVisualRatio === 0) {
+        const baseRange = safeBaseTarget === 0 ? safeMax : safeBaseTarget;
+        const normalized = clampedRatio / baseVisualRatio;
+        return clampScoreValue(normalized * baseRange, safeMax);
+      }
+      const bonusRange = safeMax - safeBaseTarget;
+      const normalized =
+        bonusVisualRatio === 0
+          ? 0
+          : (clampedRatio - baseVisualRatio) / bonusVisualRatio;
+      return clampScoreValue(safeBaseTarget + normalized * bonusRange, safeMax);
+    },
+    [safeMax, safeBaseTarget, hasBonus, baseVisualRatio, bonusVisualRatio]
+  );
+
+  const convertValueToRatio = useCallback(
+    (val: number) => {
+      if (safeMax === 0) {
+        return 0;
+      }
+      const clamped = clampScoreValue(val, safeMax);
+      if (!hasBonus || clamped <= safeBaseTarget || bonusVisualRatio === 0) {
+        const baseRange = safeBaseTarget === 0 ? safeMax : safeBaseTarget;
+        const normalized = baseRange === 0 ? 0 : clamped / baseRange;
+        return normalized * baseVisualRatio;
+      }
+      const extra = clamped - safeBaseTarget;
+      const bonusRange = safeMax - safeBaseTarget;
+      const normalized = bonusRange === 0 ? 0 : extra / bonusRange;
+      return baseVisualRatio + normalized * bonusVisualRatio;
+    },
+    [safeMax, safeBaseTarget, hasBonus, baseVisualRatio, bonusVisualRatio]
+  );
+
+  const updateFromX = useCallback(
+    (x: number, finalize = false) => {
+      if (disabled || max <= 0 || trackWidth <= 0) {
+        return;
+      }
+      const ratio = Math.max(0, Math.min(1, x / trackWidth));
+      const nextValue = convertRatioToValue(ratio);
+      onChange(nextValue);
+      if (finalize) {
+        onComplete(nextValue);
+      }
+    },
+    [convertRatioToValue, disabled, max, onChange, onComplete, trackWidth]
+  );
+
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+          onStartShouldSetPanResponder: () => !disabled,
+        onStartShouldSetPanResponderCapture: () => !disabled,
+        onMoveShouldSetPanResponder: () => !disabled,
+        onPanResponderGrant: (evt) => updateFromX(evt.nativeEvent.locationX),
+        onPanResponderMove: (evt) => updateFromX(evt.nativeEvent.locationX),
+        onPanResponderRelease: (evt) => updateFromX(evt.nativeEvent.locationX, true),
+        onPanResponderTerminationRequest: () => true,
+        onPanResponderTerminate: (evt) => updateFromX(evt.nativeEvent.locationX, true)
+      }),
+    [disabled, updateFromX]
+  );
+
+  const fillRatio = convertValueToRatio(value);
+  const baseMarkerRatio = convertValueToRatio(safeBaseTarget);
+  const fillBaseRatio = Math.min(fillRatio, baseVisualRatio);
+  const fillBonusRatio = Math.max(0, fillRatio - baseVisualRatio);
+
+  return (
+    <View style={[styles.scoreSliderWrapper, disabled && styles.scoreSliderDisabled]}>
+      <View
+        style={styles.scoreSliderTrack}
+        onLayout={(event) => setTrackWidth(event.nativeEvent.layout.width)}
+        {...(!disabled ? panResponder.panHandlers : {})}
+      >
+        <View
+          style={[
+            styles.scoreSliderBaseRegion,
+            { width: `${baseVisualRatio * 100}%` }
+          ]}
+        />
+        {hasBonus && (
+          <View
+            style={[
+              styles.scoreSliderBonusRegion,
+              {
+                left: `${baseVisualRatio * 100}%`,
+                width: `${bonusVisualRatio * 100}%`
+              }
+            ]}
+          />
+        )}
+        <View
+          style={[
+            styles.scoreSliderBaseFill,
+            { width: `${fillBaseRatio * 100}%` }
+          ]}
+        />
+        {hasBonus && fillBonusRatio > 0 && (
+          <View
+            style={[
+              styles.scoreSliderBonusFill,
+              {
+                left: `${baseVisualRatio * 100}%`,
+                width: `${fillBonusRatio * 100}%`
+              }
+            ]}
+          />
+        )}
+        <View
+          style={[styles.scoreSliderBaseMarker, { left: `${baseMarkerRatio * 100}%` }]}
+        />
+        <View style={[styles.scoreSliderThumb, { left: `${fillRatio * 100}%` }]} />
+      </View>
+    </View>
+  );
+};
+
+export default function App() {
+  const today = formatDate(new Date());
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const isLandscape = screenWidth > screenHeight;
+  const [todos, setTodos] = useState<Todo[]>([]);
+  const [title, setTitle] = useState("");
+  const [scoreMaxInput, setScoreMaxInput] = useState("10");
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [selectedDate, setSelectedDate] = useState(today);
+  const [visibleMonth, setVisibleMonth] = useState(() =>
+    startOfMonth(parseISODate(today))
+  );
+  const [dayModalVisible, setDayModalVisible] = useState(false);
+  const [chartModalVisible, setChartModalVisible] = useState(false);
+  const [scoreDrafts, setScoreDrafts] = useState<Record<number, number>>({});
+  const [stats, setStats] = useState<StatsResponse>({
+    dailyResults: {},
+    overallScore: 0
+  });
+  const [currentDataDate, setCurrentDataDate] = useState(today);
+  const [weeklyMode, setWeeklyMode] = useState(false);
+  const [weeklyDays, setWeeklyDays] = useState<number[]>([]);
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [authMode, setAuthMode] = useState<"login" | "register">("login");
+  const [authVisible, setAuthVisible] = useState(true);
+  const [authUsername, setAuthUsername] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authConfirm, setAuthConfirm] = useState("");
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [focusDayOnly, setFocusDayOnly] = useState(false);
+
+  const calendarDays = useMemo(
+    () => buildCalendarDays(visibleMonth),
+    [visibleMonth]
+  );
+
+  const currentDayIsPast =
+    currentDataDate !== undefined ? isDatePast(currentDataDate) : false;
+
+  const statsForSelected = stats.dailyResults[selectedDate];
+  const dayScoreActive = Boolean(statsForSelected) && isDatePast(selectedDate);
+  const dayPercent = dayScoreActive ? statsForSelected.percent : 0;
+  const dayPercentDisplay = Math.round(dayPercent * 100);
+  const dayImproved = dayScoreActive && dayPercent >= 0.5;
+  const overallScore = stats.overallScore;
+  const candlestickSeries = useMemo(() => {
+    const entries = Object.keys(stats.dailyResults);
+    if (entries.length === 0) {
+      return [];
+    }
+    const sorted = entries.slice().sort();
+    const start = parseISODate(sorted[0]);
+    const today = new Date();
+    const todayIso = formatDate(today);
+    const spanDays =
+      Math.max(
+        0,
+        Math.round(
+          (new Date(
+            today.getFullYear(),
+            today.getMonth(),
+            today.getDate()
+          ).getTime() -
+            new Date(
+              start.getFullYear(),
+              start.getMonth(),
+              start.getDate()
+            ).getTime()) /
+            (1000 * 60 * 60 * 24)
+        )
+      ) + 1;
+
+    let rolling = 1;
+    const series = [];
+    for (let i = 0; i < spanDays; i++) {
+      const dayIso = formatDate(addDays(start, i));
+      const point = stats.dailyResults[dayIso];
+      const open = rolling;
+      if (point) {
+        const close = Math.max(0, open * (1 + point.delta));
+        series.push({
+          date: dayIso,
+          open,
+          close,
+          high: Math.max(open, close),
+          low: Math.min(open, close),
+          hasData: true,
+          isToday: dayIso === todayIso,
+          dayScore: point.totalScore,
+          dayMax: point.totalMax
+        });
+        rolling = close;
+      } else {
+        series.push({
+          date: dayIso,
+          open,
+          close: open,
+          high: open,
+          low: open,
+          hasData: false,
+          isToday: dayIso === todayIso
+        });
+      }
+    }
+    return series;
+  }, [stats]);
+  const overallScoreForSelected =
+    candlestickSeries.find((c) => c.date === selectedDate)?.close ??
+    overallScore;
+  const chartData = useMemo(
+    () =>
+      focusDayOnly
+        ? candlestickSeries.filter((c) => c.date === selectedDate)
+        : candlestickSeries,
+    [candlestickSeries, focusDayOnly, selectedDate]
+  );
+  const loadTodos = useCallback(
+    async (day: string, options: { showSpinner?: boolean } = {}) => {
+      if (options.showSpinner !== false) {
+        setLoading(true);
+      }
+      try {
+        setError(null);
+        const data = await fetchTodos(day);
+        const safeList: Todo[] = Array.isArray(data) ? data : [];
+        if (!Array.isArray(data)) {
+          console.warn("Expected an array of todos but received:", data);
+        }
+        setTodos(safeList);
+        setCurrentDataDate(day);
+        setScoreDrafts((prev) => {
+          const allowed = new Set(safeList.map((todo) => todo.id));
+          const next: Record<number, number> = {};
+          Object.entries(prev).forEach(([key, value]) => {
+            const id = Number(key);
+            if (allowed.has(id)) {
+              next[id] = value;
+            }
+          });
+          return next;
+        });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to load todos");
+      } finally {
+        if (options.showSpinner !== false) {
+          setLoading(false);
+        }
+        setRefreshing(false);
+      }
+    },
+    []
+  );
+
+  const loadStats = useCallback(async () => {
+    try {
+      const data = await fetchStats();
+      setStats(data);
+    } catch (err) {
+      console.warn("Failed to load stats", err);
+    }
+  }, []);
+
+  useEffect(() => {
+    setAuthUser(null);
+  }, []);
+
+  useEffect(() => {
+    if (authVisible) {
+      setAuthError(null);
+    }
+  }, [authVisible]);
+
+  const handleAuthSubmit = useCallback(async () => {
+    if (authSubmitting) {
+      return;
+    }
+    if (!authUsername.trim() || !authPassword.trim()) {
+      setAuthError("Username and password are required.");
+      return;
+    }
+    if (authMode === "register" && authPassword !== authConfirm) {
+      setAuthError("Passwords do not match.");
+      return;
+    }
+    try {
+      setAuthError(null);
+      setAuthSubmitting(true);
+      let user: AuthUser;
+      if (authMode === "register") {
+        user = await registerUser(authUsername.trim(), authPassword, authConfirm);
+      } else {
+        user = await loginUser(authUsername.trim(), authPassword);
+      }
+      setCurrentUser(user);
+      setAuthUser(user.id);
+      setAuthVisible(false);
+      setAuthPassword("");
+      setAuthConfirm("");
+      await loadTodos(selectedDate);
+      await loadStats();
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : "Authentication failed");
+    } finally {
+      setAuthSubmitting(false);
+    }
+  }, [
+    authConfirm,
+    authMode,
+    authPassword,
+    authSubmitting,
+    authUsername,
+    loadStats,
+    loadTodos,
+    selectedDate
+  ]);
+
+  const handleContinueAsGuest = useCallback(async () => {
+    setCurrentUser(null);
+    setAuthUser(null);
+    setAuthVisible(false);
+    setAuthError(null);
+    await loadTodos(selectedDate);
+    await loadStats();
+  }, [loadStats, loadTodos, selectedDate]);
+
+  const handleLogout = useCallback(() => {
+    setCurrentUser(null);
+    setAuthUser(null);
+    setAuthVisible(true);
+    setScoreDrafts({});
+    setTodos([]);
+    setStats({ dailyResults: {}, overallScore: 0 });
+  }, []);
+
+  useEffect(() => {
+    loadTodos(selectedDate);
+  }, [selectedDate, loadTodos]);
+
+  useEffect(() => {
+    loadStats();
+  }, [loadStats]);
+
+  const handleAdd = async () => {
+    if (!title.trim() || submitting) {
+      return;
+    }
+    const parsedScoreMax = Number(scoreMaxInput);
+    if (Number.isNaN(parsedScoreMax) || !Number.isFinite(parsedScoreMax)) {
+      setError("Max score must be a number.");
+      return;
+    }
+    if (!Number.isInteger(parsedScoreMax)) {
+      setError("Max score must be a whole number.");
+      return;
+    }
+    if (parsedScoreMax <= 0 || parsedScoreMax > 10) {
+      setError("Max score must be between 1 and 10.");
+      return;
+    }
+    if (weeklyMode && weeklyDays.length === 0) {
+      setError("Select at least one day for the weekly task.");
+      return;
+    }
+    try {
+      setSubmitting(true);
+      const trimmedTitle = title.trim();
+      if (weeklyMode && weeklyDays.length > 0) {
+        const selected = parseISODate(selectedDate);
+        const weekStart = startOfWeek(selected);
+        const groupId = generateWeeklyGroup();
+        const sortedDays = [...weeklyDays].sort((a, b) => a - b);
+        const createdForSelectedDay: Todo[] = [];
+        for (const dayIndex of sortedDays) {
+          const targetDate = formatDate(addDays(weekStart, dayIndex));
+          const target = parseISODate(targetDate);
+          if (target < selected) {
+            continue;
+          }
+          const newTodo = await createTodo(
+            trimmedTitle,
+            targetDate,
+            0,
+            parsedScoreMax,
+            groupId
+          );
+          if (targetDate === selectedDate) {
+            createdForSelectedDay.push(newTodo);
+          }
+        }
+        if (createdForSelectedDay.length > 0) {
+          setTodos((current) => [...createdForSelectedDay, ...current]);
+        } else {
+          await loadTodos(selectedDate, { showSpinner: false });
+        }
+      } else {
+        const newTodo = await createTodo(
+          trimmedTitle,
+          selectedDate,
+          0,
+          parsedScoreMax
+        );
+        setTodos((current) => [newTodo, ...current]);
+      }
+      setTitle("");
+      setScoreMaxInput("10");
+      await loadStats();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create todo");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleToggle = async (todo: Todo) => {
+    try {
+      const updated = await updateTodo(todo.id, {
+        completed: !todo.completed
+      });
+      setTodos((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item))
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update todo");
+    }
+  };
+
+  const handleDelete = async (id: number) => {
+    try {
+      await deleteTodo(id);
+      setTodos((current) => current.filter((todo) => todo.id !== id));
+      await loadStats();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete todo");
+    }
+  };
+
+  const handleDeleteFuture = async (todo: Todo) => {
+    try {
+      await deleteTodo(todo.id, { future: true });
+      await loadTodos(selectedDate, { showSpinner: false });
+      await loadStats();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Failed to delete weekly tasks going forward"
+      );
+    }
+  };
+
+  const handleScoreDraftChange = (id: number, value: number) => {
+    setScoreDrafts((prev) => ({ ...prev, [id]: value }));
+  };
+
+  const handleScoreSubmit = async (todo: Todo, value: number) => {
+    const baseTarget = getBaseTarget(todo.scoreMax);
+    const completed = baseTarget > 0 ? value >= baseTarget : value > 0;
+    if (value === todo.score) {
+      setScoreDrafts((prev) => {
+        const next = { ...prev };
+        delete next[todo.id];
+        return next;
+      });
+      return;
+    }
+    try {
+      const updated = await updateTodo(todo.id, {
+        score: value,
+        completed
+      });
+      setTodos((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item))
+      );
+      setScoreDrafts((prev) => {
+        const next = { ...prev };
+        delete next[todo.id];
+        return next;
+      });
+      await loadStats();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update score");
+    }
+  };
+
+  const handleSelectDate = (iso: string) => {
+    setSelectedDate(iso);
+    setVisibleMonth(startOfMonth(parseISODate(iso)));
+    setDayModalVisible(true);
+  };
+
+  const handleMonthChange = (offset: number) => {
+    setVisibleMonth((current) => addMonths(current, offset));
+  };
+
+  const handleJumpToToday = () => {
+    const next = formatDate(new Date());
+    setSelectedDate(next);
+    setVisibleMonth(startOfMonth(new Date()));
+    setDayModalVisible(true);
+  };
+
+  const renderItem = ({ item }: { item: Todo }) => {
+    const currentScore = scoreDrafts[item.id] ?? item.score;
+    const baseTarget = getBaseTarget(item.scoreMax);
+    const bonusSize = Math.max(item.scoreMax - baseTarget, 0);
+    const basePercent =
+      item.scoreMax > 0 ? Math.round((baseTarget / item.scoreMax) * 100) : 0;
+    const bonusPercent =
+      item.scoreMax > 0 ? Math.max(0, 100 - basePercent) : 0;
+    const sliderDisabled = item.scoreMax <= 0;
+    const statusMessage = getScoreStatusMessage(currentScore, item.scoreMax);
+    const reachedGoal = currentScore >= baseTarget && baseTarget > 0;
+
+    return (
+      <View style={[styles.todoRow, reachedGoal && styles.todoRowGoal]}>
+        <View style={styles.todoHeaderRow}>
+          <TouchableOpacity
+            style={[styles.checkbox, item.completed && styles.checkboxDone]}
+            onPress={() => handleToggle(item)}
+          >
+            {item.completed && <Text style={styles.checkboxMark}>✓</Text>}
+          </TouchableOpacity>
+          <Text
+            style={[styles.todoText, item.completed && styles.todoTextDone]}
+            numberOfLines={2}
+          >
+            {item.title}
+          </Text>
+          <View style={styles.scorePill}>
+            <Text style={styles.scorePillText}>
+              {currentScore}/{item.scoreMax}
+            </Text>
+          </View>
+          <TouchableOpacity
+            style={styles.deleteButton}
+            onPress={() => handleDelete(item.id)}
+          >
+            <Text style={styles.deleteText}>Delete</Text>
+          </TouchableOpacity>
+        </View>
+        <ScoreSlider
+          value={currentScore}
+          max={item.scoreMax}
+          baseTarget={baseTarget}
+          disabled={sliderDisabled}
+          onChange={(value) => handleScoreDraftChange(item.id, value)}
+          onComplete={(value) => handleScoreSubmit(item, value)}
+        />
+        <View style={styles.scoreMetaRow}>
+          <Text style={styles.scoreMetaText}>
+            Goal {baseTarget} pts ({basePercent}%)
+          </Text>
+          <Text style={styles.scoreMetaText}>
+            Bonus {bonusSize} pts ({bonusPercent}%)
+          </Text>
+        </View>
+        {item.weeklyGroup && (
+          <TouchableOpacity
+            onPress={() => handleDeleteFuture(item)}
+            style={styles.weeklyDeleteButton}
+          >
+            <Text style={styles.weeklyDeleteButtonText}>
+              Delete upcoming weekly tasks
+            </Text>
+          </TouchableOpacity>
+        )}
+        <Text style={styles.scoreStatusMessage}>{statusMessage}</Text>
+      </View>
+    );
+  };
+
+  const renderTaskPane = () => (
+    <>
+      <Text style={styles.selectedDateLabel}>
+        Tasks for {formatDisplayDate(selectedDate)}
+      </Text>
+      <View style={styles.daySummaryRow}>
+        <View
+          style={[
+            styles.daySummaryCard,
+            !currentDayIsPast
+              ? styles.daySummaryNeutral
+              : dayScoreActive
+              ? dayImproved
+                ? styles.daySummaryPositive
+                : styles.daySummaryNegative
+              : styles.daySummaryNeutral
+          ]}
+        >
+          <Text style={styles.daySummaryLabel}>Day Score</Text>
+          <Text style={styles.daySummaryValue}>
+            {!currentDayIsPast
+              ? "In progress"
+              : dayScoreActive
+              ? `${dayPercentDisplay}%`
+              : "--"}
+          </Text>
+          <Text style={styles.daySummaryMeta}>
+            {!currentDayIsPast
+              ? "Day has not finished yet"
+              : dayScoreActive && statsForSelected
+              ? `${statsForSelected.totalScore}/${statsForSelected.totalMax} pts`
+              : "No scored tasks yet"}
+          </Text>
+        </View>
+        <View style={styles.overallScoreCard}>
+          <Text style={styles.overallScoreLabel}>Overall Score after{"\n"}{formatDisplayDate(selectedDate)}</Text>
+          <Text style={styles.overallScoreValue}>
+            {overallScoreForSelected.toFixed(2)}
+          </Text>
+        </View>
+      </View>
+
+      <View style={styles.inputRow}>
+        <TextInput
+          style={styles.input}
+          placeholder="Add a new task"
+          value={title}
+          onChangeText={setTitle}
+          onSubmitEditing={handleAdd}
+          returnKeyType="done"
+        />
+        <View style={styles.scoreInputWrapper}>
+          <Text style={styles.scoreInputLabel}>Max score (1-10)</Text>
+          <TextInput
+            style={styles.scoreNumericInput}
+            placeholder="10"
+            value={scoreMaxInput}
+            onChangeText={setScoreMaxInput}
+            keyboardType="number-pad"
+            maxLength={2}
+          />
+        </View>
+        <TouchableOpacity
+          style={[
+            styles.addButton,
+            (!title.trim() ||
+              submitting ||
+              (weeklyMode && weeklyDays.length === 0)) &&
+              styles.addButtonDisabled
+          ]}
+          onPress={handleAdd}
+          disabled={
+            !title.trim() ||
+            submitting ||
+            (weeklyMode && weeklyDays.length === 0)
+          }
+        >
+          <Text style={styles.addButtonText}>
+            {submitting ? "..." : "Add"}
+          </Text>
+        </TouchableOpacity>
+      </View>
+      <View style={styles.weeklyControls}>
+        <TouchableOpacity
+          style={[
+            styles.weeklyToggle,
+            weeklyMode && styles.weeklyToggleActive
+          ]}
+          onPress={() => {
+            setWeeklyMode((prev) => !prev);
+            if (weeklyMode) {
+              setWeeklyDays([]);
+            }
+          }}
+        >
+          <Text
+            style={[
+              styles.weeklyToggleText,
+              weeklyMode && styles.weeklyToggleTextActive
+            ]}
+          >
+            {weeklyMode ? "Weekly task enabled" : "Add as weekly task"}
+          </Text>
+        </TouchableOpacity>
+        {weeklyMode && (
+          <>
+            <Text style={styles.weeklyHint}>
+              Select days to repeat this task (weeks start on Sunday).
+            </Text>
+            <View style={styles.weeklyDaysRow}>
+              {WEEKDAY_INDEXES.map((index) => {
+                const selected = weeklyDays.includes(index);
+                return (
+                  <TouchableOpacity
+                    key={index}
+                    style={[
+                      styles.weeklyDayChip,
+                      selected && styles.weeklyDayChipActive
+                    ]}
+                    onPress={() =>
+                      setWeeklyDays((prev) => {
+                        if (prev.includes(index)) {
+                          return prev.filter((day) => day !== index);
+                        }
+                        return [...prev, index];
+                      })
+                    }
+                  >
+                    <Text
+                      style={[
+                        styles.weeklyDayChipText,
+                        selected && styles.weeklyDayChipTextActive
+                      ]}
+                    >
+                      {WEEKDAY_LABELS[index]}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </>
+        )}
+      </View>
+
+      {error && <Text style={styles.errorText}>{error}</Text>}
+
+      {loading ? (
+        <ActivityIndicator size="large" style={styles.loader} />
+      ) : (
+        <FlatList
+          data={todos}
+          keyExtractor={(item) => item.id.toString()}
+          renderItem={renderItem}
+          refreshing={refreshing}
+          onRefresh={() => {
+            setRefreshing(true);
+            loadTodos(selectedDate, { showSpinner: false });
+          }}
+          ListEmptyComponent={
+            <Text style={styles.emptyState}>Nothing here yet. Add a task!</Text>
+          }
+          contentContainerStyle={
+            todos.length === 0 ? styles.emptyList : undefined
+          }
+        />
+      )}
+    </>
+  );
+
+  const closeModal = () => setDayModalVisible(false);
+
+  return (
+    <SafeAreaView style={styles.container}>
+      <StatusBar style="auto" />
+      <Modal transparent animationType="fade" visible={authVisible}>
+        <View style={styles.authModalBackdrop}>
+          <View style={styles.authModalGlow} />
+          <View style={styles.authCard}>
+            <Text style={styles.authTitle}>
+              {authMode === "register" ? "Create your account" : "Welcome back"}
+            </Text>
+            <View style={styles.authToggleRow}>
+              <TouchableOpacity
+                style={[styles.authToggle, authMode === "login" && styles.authToggleActive]}
+                onPress={() => {
+                  setAuthMode("login");
+                  setAuthError(null);
+                }}
+              >
+                <Text
+                  style={[
+                    styles.authToggleText,
+                    authMode === "login" && styles.authToggleTextActive
+                  ]}
+                >
+                  Login
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.authToggle,
+                  authMode === "register" && styles.authToggleActive
+                ]}
+                onPress={() => {
+                  setAuthMode("register");
+                  setAuthError(null);
+                }}
+              >
+                <Text
+                  style={[
+                    styles.authToggleText,
+                    authMode === "register" && styles.authToggleTextActive
+                  ]}
+                >
+                  Register
+                </Text>
+              </TouchableOpacity>
+            </View>
+            <View style={styles.authInputGroup}>
+              <Text style={styles.authInputLabel}>Username</Text>
+              <TextInput
+                value={authUsername}
+                onChangeText={setAuthUsername}
+                style={styles.authInput}
+                placeholder="moonshot"
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+            </View>
+            <View style={styles.authInputGroup}>
+              <Text style={styles.authInputLabel}>Password</Text>
+              <TextInput
+                value={authPassword}
+                onChangeText={setAuthPassword}
+                style={styles.authInput}
+                placeholder="••••••••"
+                secureTextEntry
+              />
+            </View>
+            {authMode === "register" && (
+              <View style={styles.authInputGroup}>
+                <Text style={styles.authInputLabel}>Confirm Password</Text>
+                <TextInput
+                  value={authConfirm}
+                  onChangeText={setAuthConfirm}
+                  style={styles.authInput}
+                  placeholder="••••••••"
+                  secureTextEntry
+                />
+              </View>
+            )}
+            {authError && <Text style={styles.authErrorText}>{authError}</Text>}
+            <TouchableOpacity
+              style={[
+                styles.authPrimaryButton,
+                authSubmitting && styles.authPrimaryButtonDisabled
+              ]}
+              onPress={handleAuthSubmit}
+              disabled={authSubmitting}
+            >
+              <Text style={styles.authPrimaryButtonText}>
+                {authSubmitting
+                  ? "Working..."
+                  : authMode === "register"
+                  ? "Create account"
+                  : "Sign in"}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.authSecondaryButton}
+              onPress={handleContinueAsGuest}
+            >
+              <Text style={styles.authSecondaryButtonText}>Continue as guest</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+      <View style={styles.headerRow}>
+        <View style={styles.headerOverallCard}>
+          <Text style={styles.overallScoreLabel}>Overall Score</Text>
+          <Text style={styles.overallScoreValue}>{overallScore.toFixed(2)}</Text>
+        </View>
+        <View style={styles.authStatusRow}>
+          <View>
+            <Text style={styles.authStatusLabel}>
+              {currentUser ? "Signed in" : "Guest mode"}
+            </Text>
+            <Text style={styles.authStatusValue}>
+              {currentUser ? currentUser.username : "No account linked"}
+            </Text>
+          </View>
+          <View style={styles.authStatusActions}>
+            {currentUser ? (
+              <TouchableOpacity style={styles.authChipSecondary} onPress={handleLogout}>
+                <Text style={styles.authChipSecondaryText}>Log out</Text>
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity
+                style={styles.authChipPrimary}
+                onPress={() => setAuthVisible(true)}
+              >
+                <Text style={styles.authChipPrimaryText}>Login/Register</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+      </View>
+      <View style={styles.chartSection}>
+        <View style={styles.chartHeaderRow}>
+          <Text style={styles.chartTitle}>Progress Chart</Text>
+          <View style={styles.chartHeaderActions}>
+            {candlestickSeries.length > 0 && (
+              <TouchableOpacity onPress={() => setChartModalVisible(true)}>
+                <Text style={styles.chartActionText}>Full screen</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+        {chartData.length === 0 ? (
+          <Text style={styles.chartEmpty}>
+            {focusDayOnly ? "No data for this day yet." : "No scored days yet."}
+          </Text>
+        ) : (
+          <CandlestickChart series={chartData} onSelectDay={handleSelectDate} />
+        )}
+      </View>
+
+      <View style={styles.calendarSection}>
+        <View style={styles.calendarHeader}>
+          <TouchableOpacity
+            onPress={() => handleMonthChange(-1)}
+            style={styles.calendarNav}
+          >
+            <Text style={styles.calendarNavText}>‹</Text>
+          </TouchableOpacity>
+          <Text style={styles.calendarMonthLabel}>
+            {formatMonthYear(visibleMonth)}
+          </Text>
+          <TouchableOpacity
+            onPress={() => handleMonthChange(1)}
+            style={styles.calendarNav}
+          >
+            <Text style={styles.calendarNavText}>›</Text>
+          </TouchableOpacity>
+        </View>
+        <View style={styles.calendarWeekdays}>
+          {WEEKDAY_LABELS.map((label) => (
+            <Text key={label} style={styles.calendarWeekdayLabel}>
+              {label}
+            </Text>
+          ))}
+        </View>
+        <View style={styles.calendarGrid}>
+          {calendarDays.map((day) => {
+            const isSelected = day.iso === selectedDate;
+            const performance = stats.dailyResults[day.iso];
+            const calendarStatusStyle =
+              performance === undefined
+                ? null
+                : performance.percent >= 0.5
+                ? styles.calendarDayImproved
+                : styles.calendarDayNeedsWork;
+            return (
+              <TouchableOpacity
+                key={day.iso}
+                style={[
+                  styles.calendarDay,
+                  calendarStatusStyle,
+                  !day.isCurrentMonth && styles.calendarDayFaded,
+                  isSelected && styles.calendarDaySelected
+                ]}
+                onPress={() => handleSelectDate(day.iso)}
+              >
+                <Text
+                  style={[
+                    styles.calendarDayText,
+                    !day.isCurrentMonth && styles.calendarDayTextFaded,
+                    isSelected && styles.calendarDayTextSelected
+                  ]}
+                >
+                  {day.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+        <TouchableOpacity style={styles.todayButton} onPress={handleJumpToToday}>
+          <Text style={styles.todayButtonText}>Jump to today</Text>
+        </TouchableOpacity>
+        <Text style={styles.calendarHint}>
+          Tap a day to open its tasks in a full-screen view.
+        </Text>
+      </View>
+
+      <Modal
+        animationType="slide"
+        visible={dayModalVisible}
+        onRequestClose={closeModal}
+      >
+        <SafeAreaView style={styles.modalContainer}>
+          <View style={styles.modalHeader}>
+            <View>
+              <Text style={styles.modalLabel}>Viewing</Text>
+              <Text style={styles.modalTitle}>
+                {formatDisplayDate(selectedDate)}
+              </Text>
+            </View>
+            <TouchableOpacity
+              style={styles.closeButton}
+              onPress={closeModal}
+              accessibilityRole="button"
+            >
+              <Text style={styles.closeButtonText}>Close</Text>
+            </TouchableOpacity>
+          </View>
+          {renderTaskPane()}
+        </SafeAreaView>
+      </Modal>
+      <Modal
+        animationType="fade"
+        visible={chartModalVisible}
+        onRequestClose={() => setChartModalVisible(false)}
+      >
+        <SafeAreaView style={styles.chartModalContainer}>
+          <View style={styles.chartModalHeader}>
+            <Text style={styles.modalTitle}>Progress Chart</Text>
+            <TouchableOpacity
+              style={styles.closeButton}
+              onPress={() => setChartModalVisible(false)}
+              accessibilityRole="button"
+            >
+              <Text style={styles.closeButtonText}>Close</Text>
+            </TouchableOpacity>
+          </View>
+          <CandlestickChart
+            series={chartData}
+            height={isLandscape ? Math.max(screenHeight - 120, 220) : 260}
+            onSelectDay={handleSelectDate}
+          />
+        </SafeAreaView>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: "#0f172a",
+    paddingHorizontal: 16,
+    paddingTop: 24
+  },
+  heading: {
+    fontSize: 28,
+    fontWeight: "700",
+    marginBottom: 4
+  },
+  headerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    marginBottom: 12
+  },
+  headerTitleBlock: {
+    flex: 1
+  },
+  headerOverallCard: {
+    flex: 1,
+    backgroundColor: "rgba(17, 24, 39, 0.85)",
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: "#c7d2fe",
+    justifyContent: "center",
+    marginRight: 8
+  },
+  connectionInfo: {
+    fontSize: 12,
+    color: "#6b7280",
+    marginBottom: 12
+  },
+  calendarSection: {
+    backgroundColor: "rgba(17, 24, 39, 0.85)",
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 16,
+    shadowColor: "#000",
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 1,
+    borderWidth: 1,
+    borderColor: "#e0e7ff"
+  },
+  calendarHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 8
+  },
+  calendarNav: {
+    padding: 6
+  },
+  calendarNavText: {
+    fontSize: 18,
+    fontWeight: "600",
+    color: "#4338ca"
+  },
+  calendarMonthLabel: {
+    fontSize: 16,
+    fontWeight: "600",
+    color: "#312e81"
+  },
+  calendarWeekdays: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginBottom: 8
+  },
+  calendarWeekdayLabel: {
+    width: "14.2857%",
+    textAlign: "center",
+    fontSize: 12,
+    color: "#a5b4fc",
+    fontWeight: "600"
+  },
+  calendarGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    marginBottom: 8
+  },
+  calendarDay: {
+    flexBasis: "14.2857%",
+    maxWidth: "14.2857%",
+    aspectRatio: 1,
+    borderRadius: 8,
+    marginBottom: 6,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: "#e0e7ff"
+  },
+  calendarDayImproved: {
+    backgroundColor: "#075a24ff",
+    borderColor: "#77ffa6ff"
+  },
+  calendarDayNeedsWork: {
+    backgroundColor: "#fee2e2",
+    borderColor: "#f87171"
+  },
+  calendarDaySelected: {
+    backgroundColor: "#4f46e5",
+    borderColor: "#4f46e5"
+  },
+  calendarDayFaded: {
+    opacity: 0.5
+  },
+  calendarDayText: {
+    fontWeight: "600",
+    color: "#312e81"
+  },
+  calendarDayTextSelected: {
+    color: "#fff"
+  },
+  calendarDayTextFaded: {
+    color: "#94a3b8"
+  },
+  todayButton: {
+    alignSelf: "flex-end",
+    paddingVertical: 4,
+    paddingHorizontal: 8
+  },
+  todayButtonText: {
+    color: "#4f46e5",
+    fontWeight: "600"
+  },
+  calendarHint: {
+    marginTop: 4,
+    fontSize: 12,
+    color: "#6b7280"
+  },
+  selectedDateLabel: {
+    fontSize: 16,
+    fontWeight: "600",
+    marginBottom: 8,
+    color: "#312e81"
+  },
+  daySummaryRow: {
+    flexDirection: "row",
+    gap: 12,
+    marginBottom: 12,
+    flexWrap: "wrap"
+  },
+  daySummaryCard: {
+    flex: 1,
+    minWidth: 160,
+    backgroundColor: "rgba(17, 24, 39, 0.8)",
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: "#c7d2fe"
+  },
+  daySummaryPositive: {
+    backgroundColor: "rgba(16, 185, 129, 0.18)",
+    borderColor: "#34d399"
+  },
+  daySummaryNegative: {
+    backgroundColor: "rgba(248, 113, 113, 0.18)",
+    borderColor: "#f87171"
+  },
+  daySummaryNeutral: {
+    backgroundColor: "#f3f4f6"
+  },
+  daySummaryLabel: {
+    fontSize: 12,
+    color: "#334155",
+    textTransform: "uppercase",
+    letterSpacing: 0.5
+  },
+  daySummaryValue: {
+    fontSize: 28,
+    fontWeight: "700",
+    color: "#111827"
+  },
+  daySummaryMeta: {
+    fontSize: 12,
+    color: "#475569"
+  },
+  overallScoreCard: {
+    minWidth: 140,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: "#1f2937",
+    justifyContent: "center"
+  },
+  overallScoreLabel: {
+    color: "#4338ca",
+    fontSize: 12,
+    textTransform: "uppercase",
+    marginBottom: 4
+  },
+  overallScoreValue: {
+    fontSize: 20,
+    fontWeight: "700",
+    color: "#f8fafc"
+  },
+  chartSection: {
+    backgroundColor: "rgba(17, 24, 39, 0.85)",
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: "#e0e7ff"
+  },
+  chartHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 8
+  },
+  chartTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: "#312e81"
+  },
+  chartEmpty: {
+    color: "#6b7280",
+    fontSize: 13
+  },
+  chartScrollContent: {
+    paddingVertical: 4
+  },
+  chartTrack: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    position: "relative",
+    backgroundColor: "#0f172a",
+    borderRadius: 10,
+    paddingHorizontal: 0,
+    paddingVertical: 8,
+    marginBottom: 6
+  },
+  chartWrapper: {
+    flexDirection: "row",
+    alignItems: "flex-end"
+  },
+  chartBar: {
+    width: 12,
+    borderRadius: 6
+  },
+  chartFooter: {
+    marginTop: 4,
+    fontSize: 12,
+    color: "#6b7280"
+  },
+  chartXAxisLabels: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginTop: 6,
+    paddingHorizontal: 4
+  },
+  chartXAxisText: {
+    fontSize: 12,
+    color: "#ffffffff"
+  },
+  candleContainer: {
+    width: 12,
+    position: "relative"
+  },
+  candleWick: {
+    position: "absolute",
+    width: 2,
+    left: 5
+  },
+  candleBody: {
+    position: "absolute",
+    left: 0,
+    width: 12,
+    borderRadius: 4
+  },
+  yAxis: {
+    width: 52,
+    justifyContent: "space-between",
+    marginRight: -20,
+    transform: [{ translateY: -37 }]
+  },
+  yAxisLabel: {
+    fontSize: 12,
+    color: "#ffffffff",
+    textAlign: "right",
+    fontVariant: ["tabular-nums"]
+  },
+  chartGridLine: {
+    position: "absolute",
+    left: 0,
+    height: 1,
+    backgroundColor: "rgba(255,255,255,0.08)"
+  },
+  chartActionText: {
+    color: "#4f46e5",
+    fontWeight: "600"
+  },
+  chartHeaderActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8
+  },
+  chartToggleButton: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: "#e0f2fe",
+    borderWidth: 1,
+    borderColor: "#bfdbfe"
+  },
+  chartToggleText: {
+    color: "#0f172a",
+    fontWeight: "600",
+    fontSize: 12
+  },
+  chartTooltip: {
+    position: "absolute",
+    backgroundColor: "#0f172a",
+    padding: 10,
+    borderRadius: 10,
+    width: 160,
+    gap: 4,
+    shadowColor: "#000",
+    shadowOpacity: 0.1,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 4,
+    zIndex: 3
+  },
+  chartTooltipTitle: {
+    color: "#fff",
+    fontWeight: "700",
+    fontSize: 13
+  },
+  chartTooltipText: {
+    color: "#e2e8f0",
+    fontSize: 12
+  },
+  chartTooltipClose: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    backgroundColor: "#7f1d1d"
+  },
+  chartTooltipClosePressed: {
+    backgroundColor: "#991b1b"
+  },
+  chartTooltipCloseText: {
+    color: "#fecdd3",
+    fontWeight: "600",
+    fontSize: 12
+  },
+  chartTooltipActions: {
+    flexDirection: "row",
+    gap: 8,
+    marginTop: 6
+  },
+  chartTooltipPrimary: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    backgroundColor: "#1e293b"
+  },
+  chartTooltipPrimaryPressed: {
+    backgroundColor: "#0f172a"
+  },
+  chartTooltipPrimaryText: {
+    color: "#cbd5f5",
+    fontWeight: "600",
+    fontSize: 12
+  },
+  chartDismissLayer: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 2
+  },
+  chartModalContainer: {
+    flex: 1,
+    backgroundColor: "#eef2ff",
+    paddingHorizontal: 16,
+    paddingTop: 16
+  },
+  chartModalHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 12
+  },
+  inputRow: {
+    flexDirection: "row",
+    gap: 8,
+    marginBottom: 8,
+    alignItems: "flex-end"
+  },
+  input: {
+    flex: 1,
+    backgroundColor: "rgba(17, 24, 39, 0.85)",
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 16,
+    borderWidth: 1,
+    borderColor: "#c7d2fe",
+    color: "#312e81"
+  },
+  addButton: {
+    backgroundColor: "#4f46e5",
+    paddingHorizontal: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 8
+  },
+  addButtonDisabled: {
+    opacity: 0.5
+  },
+  addButtonText: {
+    color: "#fff",
+    fontWeight: "600"
+  },
+  errorText: {
+    color: "#dc2626",
+    marginBottom: 8
+  },
+  loader: {
+    marginTop: 32
+  },
+  todoRow: {
+    backgroundColor: "rgba(17, 24, 39, 0.82)",
+    padding: 12,
+    borderRadius: 10,
+    marginBottom: 10,
+    gap: 12,
+    borderWidth: 1,
+    borderColor: "#e0e7ff"
+  },
+  todoRowGoal: {
+    backgroundColor: "rgba(16, 185, 129, 0.18)",
+    borderColor: "#34d399"
+  },
+  todoHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12
+  },
+  checkbox: {
+    width: 24,
+    height: 24,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: "#a5b4fc",
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  checkboxDone: {
+    backgroundColor: "#4f46e5",
+    borderColor: "#4f46e5"
+  },
+  checkboxMark: {
+    color: "#fff",
+    fontWeight: "700"
+  },
+  todoText: {
+    flex: 1,
+    fontSize: 16
+  },
+  todoTextDone: {
+    textDecorationLine: "line-through",
+    color: "#94a3b8"
+  },
+  deleteButton: {
+    paddingHorizontal: 10,
+    paddingVertical: 4
+  },
+  deleteText: {
+    color: "#ef4444",
+    fontWeight: "600"
+  },
+  emptyState: {
+    textAlign: "center",
+    color: "#6b7280",
+    marginTop: 32,
+    fontSize: 16
+  },
+  emptyList: {
+    flexGrow: 1,
+    justifyContent: "center"
+  },
+  scoreInputWrapper: {
+    backgroundColor: "rgba(255,255,255,0.9)",
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: "#c7d2fe",
+    width: 120,
+    flexShrink: 0
+  },
+  scoreInputLabel: {
+    fontSize: 10,
+    color: "#6b7280",
+    marginBottom: 2,
+    textTransform: "uppercase"
+  },
+  scoreNumericInput: {
+    fontSize: 16,
+    fontWeight: "600",
+    color: "#312e81"
+  },
+  scorePill: {
+    backgroundColor: "#e0e7ff",
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4
+  },
+  scorePillText: {
+    color: "#4338ca",
+    fontWeight: "700",
+    fontSize: 12
+  },
+  scoreMetaRow: {
+    flexDirection: "row",
+    justifyContent: "space-between"
+  },
+  scoreMetaText: {
+    fontSize: 12,
+    color: "#64748b"
+  },
+  scoreStatusMessage: {
+    fontSize: 13,
+    color: "#111827",
+    fontWeight: "500"
+  },
+  weeklyDeleteButton: {
+    alignSelf: "flex-start",
+    marginTop: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 6,
+    backgroundColor: "#fef3c7"
+  },
+  weeklyDeleteButtonText: {
+    color: "#92400e",
+    fontSize: 12,
+    fontWeight: "600"
+  },
+  weeklyControls: {
+    marginBottom: 12,
+    gap: 8
+  },
+  weeklyToggle: {
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#c7d2fe"
+  },
+  weeklyToggleActive: {
+    backgroundColor: "#4f46e5",
+    borderColor: "#4f46e5"
+  },
+  weeklyToggleText: {
+    textAlign: "center",
+    color: "#312e81",
+    fontWeight: "600"
+  },
+  weeklyToggleTextActive: {
+    color: "#fff"
+  },
+  weeklyHint: {
+    fontSize: 12,
+    color: "#6b7280"
+  },
+  weeklyDaysRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8
+  },
+  weeklyDayChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "#c7d2fe"
+  },
+  weeklyDayChipActive: {
+    backgroundColor: "#4f46e5",
+    borderColor: "#4f46e5"
+  },
+  weeklyDayChipText: {
+    color: "#312e81",
+    fontSize: 12,
+    fontWeight: "600"
+  },
+  weeklyDayChipTextActive: {
+    color: "#fff"
+  },
+  scoreSliderWrapper: {
+    width: "100%",
+    paddingVertical: 4
+  },
+  scoreSliderDisabled: {
+    opacity: 0.4
+  },
+  scoreSliderTrack: {
+    height: 32,
+    justifyContent: "center",
+    position: "relative"
+  },
+  scoreSliderBaseRegion: {
+    position: "absolute",
+    left: 0,
+    height: 8,
+    borderRadius: 999,
+    backgroundColor: "#dbeafe"
+  },
+  scoreSliderBonusRegion: {
+    position: "absolute",
+    height: 8,
+    borderRadius: 999,
+    backgroundColor: "#fef3c7"
+  },
+  scoreSliderBaseFill: {
+    position: "absolute",
+    left: 0,
+    height: 8,
+    borderRadius: 999,
+    backgroundColor: "#4f46e5"
+  },
+  scoreSliderBonusFill: {
+    position: "absolute",
+    height: 8,
+    borderRadius: 999,
+    backgroundColor: "#f97316"
+  },
+  scoreSliderBaseMarker: {
+    position: "absolute",
+    top: 4,
+    width: 2,
+    height: 16,
+    backgroundColor: "#f97316",
+    marginLeft: -1
+  },
+  scoreSliderThumb: {
+    position: "absolute",
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: "#fff",
+    borderWidth: 2,
+    borderColor: "#4f46e5",
+    marginLeft: -10,
+    top: 6
+  },
+  modalContainer: {
+    flex: 1,
+    backgroundColor: "#eef2ff",
+    paddingHorizontal: 16,
+    paddingTop: 24
+  },
+  modalHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 12
+  },
+  modalLabel: {
+    fontSize: 12,
+    color: "#6b7280",
+    textTransform: "uppercase",
+    letterSpacing: 1
+  },
+  modalTitle: {
+    fontSize: 24,
+    fontWeight: "700",
+    color: "#0f172a"
+  },
+  closeButton: {
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    backgroundColor: "#0f172a",
+    borderRadius: 8
+  },
+  closeButtonText: {
+    color: "#fff",
+    fontWeight: "600"
+  },
+  authModalBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(15, 23, 42, 0.65)",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 20
+  },
+  authModalGlow: {
+    position: "absolute",
+    width: 260,
+    height: 260,
+    borderRadius: 130,
+    backgroundColor: "rgba(99, 102, 241, 0.3)",
+    top: 120
+  },
+  authCard: {
+    width: "100%",
+    maxWidth: 420,
+    backgroundColor: "#fff",
+    borderRadius: 20,
+    padding: 20,
+    shadowColor: "#000",
+    shadowOpacity: 0.12,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 8
+  },
+  authTitle: {
+    fontSize: 20,
+    fontWeight: "700",
+    color: "#111827",
+    marginBottom: 12
+  },
+  authToggleRow: {
+    flexDirection: "row",
+    gap: 8,
+    marginBottom: 12
+  },
+  authToggle: {
+    flex: 1,
+    borderRadius: 10,
+    paddingVertical: 10,
+    backgroundColor: "#eef2ff",
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: "transparent"
+  },
+  authToggleActive: {
+    backgroundColor: "#4338ca",
+    borderColor: "#4338ca"
+  },
+  authToggleText: {
+    color: "#4338ca",
+    fontWeight: "700"
+  },
+  authToggleTextActive: {
+    color: "#fff"
+  },
+  authInputGroup: {
+    marginBottom: 10
+  },
+  authInputLabel: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#475569",
+    marginBottom: 4,
+    textTransform: "uppercase"
+  },
+  authInput: {
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#e2e8f0",
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 16,
+    backgroundColor: "#f8fafc",
+    color: "#0f172a"
+  },
+  authErrorText: {
+    color: "#b91c1c",
+    marginTop: 4,
+    marginBottom: 8
+  },
+  authPrimaryButton: {
+    backgroundColor: "#4338ca",
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: "center",
+    marginTop: 8,
+    shadowColor: "#4338ca",
+    shadowOpacity: 0.25,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 4
+  },
+  authPrimaryButtonDisabled: {
+    opacity: 0.6
+  },
+  authPrimaryButtonText: {
+    color: "#fff",
+    fontWeight: "700",
+    fontSize: 16
+  },
+  authSecondaryButton: {
+    marginTop: 10,
+    alignItems: "center",
+    paddingVertical: 10
+  },
+  authSecondaryButtonText: {
+    color: "#4338ca",
+    fontWeight: "700"
+  },
+  authStatusRow: {
+    backgroundColor: "rgba(17, 24, 39, 0.85)",
+    borderRadius: 12,
+    padding: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    flex: 1,
+    borderWidth: 1,
+    borderColor: "#c7d2fe",
+    marginBottom: 0
+  },
+  authStatusLabel: {
+    color: "#4338ca",
+    fontSize: 12,
+    fontWeight: "700",
+    textTransform: "uppercase"
+  },
+  authStatusValue: {
+    color: "#111827",
+    fontSize: 16,
+    fontWeight: "700"
+  },
+  authStatusActions: {
+    flexDirection: "row",
+    gap: 8,
+    alignItems: "center"
+  },
+  authChipPrimary: {
+    backgroundColor: "#4338ca",
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 999
+  },
+  authChipPrimaryText: {
+    color: "#fff",
+    fontWeight: "700"
+  },
+  authChipSecondary: {
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "#4338ca"
+  },
+  authChipSecondaryText: {
+    color: "#4338ca",
+    fontWeight: "700"
+  }
+});

@@ -1,0 +1,160 @@
+console.log(">>> API file loaded. URL =", process.env.EXPO_PUBLIC_API_URL);
+
+export type Todo = {
+  id: number;
+  title: string;
+  completed: boolean;
+  dueDate: string;
+  score: number;
+  scoreMax: number;
+  weeklyGroup?: string;
+  userId?: number;
+};
+
+export type UpdateTodoPayload = {
+  title?: string;
+  completed?: boolean;
+  dueDate?: string;
+  score?: number;
+  scoreMax?: number;
+  weeklyGroup?: string | null;
+};
+
+export type DailyResultStats = {
+  totalScore: number;
+  totalMax: number;
+  percent: number;
+  delta: number;
+};
+
+export type StatsResponse = {
+  dailyResults: Record<string, DailyResultStats>;
+  overallScore: number;
+};
+
+export type AuthUser = {
+  id: number;
+  username: string;
+};
+
+const env =
+  (globalThis as typeof globalThis & {
+    process?: { env?: Record<string, string | undefined> };
+  }).process?.env ?? {};
+
+const rawApiUrl =
+  env.EXPO_PUBLIC_API_URL && env.EXPO_PUBLIC_API_URL.trim().length > 0
+    ? env.EXPO_PUBLIC_API_URL.trim()
+    : "http://localhost:8080";
+export const API_URL = rawApiUrl.replace(/\/$/, "");
+
+let currentUserId: number | null = null;
+
+export const setAuthUser = (userId: number | null) => {
+  currentUserId = userId;
+};
+
+async function parseJSON<T>(response: Response): Promise<T> {
+  if (!response.ok) {
+    const errorBody = await response
+      .json()
+      .catch(() => ({ error: "Request failed" }));
+    throw new Error(
+      typeof errorBody.error === "string" ? errorBody.error : "Request failed"
+    );
+  }
+  return response.json() as Promise<T>;
+}
+
+const withAuth = (headers: Record<string, string> = {}) => {
+  const next = { ...headers };
+  if (currentUserId !== null) {
+    next["X-User-ID"] = String(currentUserId);
+  }
+  return next;
+};
+
+export async function fetchTodos(date: string): Promise<Todo[]> {
+  const query = date ? `?date=${encodeURIComponent(date)}` : "";
+  const response = await fetch(`${API_URL}/todos${query}`, {
+    headers: withAuth()
+  });
+  return parseJSON<Todo[]>(response);
+}
+
+export async function createTodo(
+  title: string,
+  dueDate: string,
+  score: number,
+  scoreMax: number,
+  weeklyGroup?: string
+): Promise<Todo> {
+  const response = await fetch(`${API_URL}/todos`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...withAuth()
+    },
+    body: JSON.stringify({ title, dueDate, score, scoreMax, weeklyGroup })
+  });
+  return parseJSON<Todo>(response);
+}
+
+export async function updateTodo(
+  id: number,
+  payload: UpdateTodoPayload
+): Promise<Todo> {
+  const response = await fetch(`${API_URL}/todos/${id}`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      ...withAuth()
+    },
+    body: JSON.stringify(payload)
+  });
+  return parseJSON<Todo>(response);
+}
+
+export async function deleteTodo(id: number, options?: { future?: boolean }): Promise<void> {
+  const query = options?.future ? "?future=true" : "";
+  const response = await fetch(`${API_URL}/todos/${id}${query}`, {
+    method: "DELETE",
+    headers: withAuth()
+  });
+  if (!response.ok) {
+    throw new Error("Failed to delete todo");
+  }
+}
+
+export async function fetchStats(): Promise<StatsResponse> {
+  const response = await fetch(`${API_URL}/stats`, {
+    headers: withAuth()
+  });
+  return parseJSON<StatsResponse>(response);
+}
+
+export async function registerUser(
+  username: string,
+  password: string,
+  confirmPassword?: string
+): Promise<AuthUser> {
+  const response = await fetch(`${API_URL}/auth/register`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ username, password, confirmPassword })
+  });
+  return parseJSON<AuthUser>(response);
+}
+
+export async function loginUser(username: string, password: string): Promise<AuthUser> {
+  const response = await fetch(`${API_URL}/auth/login`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ username, password })
+  });
+  return parseJSON<AuthUser>(response);
+}

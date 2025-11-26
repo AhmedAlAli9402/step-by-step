@@ -1,0 +1,36 @@
+version: "3.9"
+
+services:
+  db:
+    image: postgres:15
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: stepbystep
+      POSTGRES_PASSWORD: stepbystep##123
+      POSTGRES_DB: stepbystep
+    ports:
+      - "5432:5432"
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U stepbystep -d stepbystep"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    image: golang:1.21
+    working_dir: /app/backend
+    command: sh -c "go run ./cmd/setupdb && go run ."
+    environment:
+      DATABASE_URL: postgres://stepbystep:stepbystep%23%23123@db:5432/stepbystep?sslmode=disable
+    volumes:
+      - ./:/app
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+
+volumes:
+  db_data:
