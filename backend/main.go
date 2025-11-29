@@ -897,7 +897,11 @@ func main() {
 	mux.HandleFunc("/stats", app.statsHandler)
 
 	handler := withCORS(mux)
-	addr := ":8080"
+	port := strings.TrimSpace(os.Getenv("PORT"))
+	if port == "" {
+		port = "8080"
+	}
+	addr := ":" + port
 	log.Printf("Serving API on %s\n", addr)
 	log.Fatal(http.ListenAndServe(addr, handler))
 }
