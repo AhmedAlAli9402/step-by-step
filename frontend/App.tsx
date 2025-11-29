@@ -162,6 +162,7 @@ type ScoreSliderProps = {
   max: number;
   baseTarget: number;
   disabled?: boolean;
+  styles: ThemedStyles;
   onChange: (value: number) => void;
   onComplete: (value: number) => void;
 };
@@ -178,11 +179,981 @@ type CandlePoint = {
   dayMax?: number;
 };
 
+type ThemeName = "dark" | "light";
+
+type ThemeColors = {
+  background: string;
+  surface: string;
+  surfaceStrong: string;
+  neutralSurface: string;
+  border: string;
+  textPrimary: string;
+  textSecondary: string;
+  textMuted: string;
+  heading: string;
+  primary: string;
+  modalBackground: string;
+  inputBackground: string;
+  inputText: string;
+  chartTrack: string;
+  chartTooltip: string;
+  pillBackground: string;
+  chipBackground: string;
+  gridLine: string;
+  dangerSurface: string;
+  dangerBorder: string;
+  successSurface: string;
+  successBorder: string;
+  dangerText: string;
+  successText: string;
+};
+
+const THEME_CONFIG: Record<ThemeName, ThemeColors> = {
+  dark: {
+    background: "#0f172a",
+    surface: "rgba(17, 24, 39, 0.85)",
+    surfaceStrong: "#1f2937",
+    neutralSurface: "#1f2937",
+    border: "#e0e7ff",
+    textPrimary: "#e2e8f0",
+    textSecondary: "#cbd5f5",
+    textMuted: "#94a3b8",
+    heading: "#c7d2fe",
+    primary: "#4f46e5",
+    modalBackground: "#0b1224",
+    inputBackground: "rgba(17, 24, 39, 0.85)",
+    inputText: "#e2e8f0",
+    chartTrack: "#0f172a",
+    chartTooltip: "#0f172a",
+    pillBackground: "#e0e7ff",
+    chipBackground: "#0f172a",
+    gridLine: "rgba(255,255,255,0.08)",
+    dangerSurface: "#3f1212",
+    dangerBorder: "#ef4444",
+    successSurface: "#0b3c24",
+    successBorder: "#22c55e",
+    dangerText: "#fca5a5",
+    successText: "#bbf7d0"
+  },
+  light: {
+    background: "#f8fafc",
+    surface: "#ffffff",
+    surfaceStrong: "#eef2ff",
+    neutralSurface: "#f3f4f6",
+    border: "#c7d2fe",
+    textPrimary: "#0f172a",
+    textSecondary: "#312e81",
+    textMuted: "#6b7280",
+    heading: "#312e81",
+    primary: "#4f46e5",
+    modalBackground: "#eef2ff",
+    inputBackground: "#ffffff",
+    inputText: "#0f172a",
+    chartTrack: "#e5e7eb",
+    chartTooltip: "#ffffff",
+    pillBackground: "#e0e7ff",
+    chipBackground: "#e0e7ff",
+    gridLine: "rgba(0,0,0,0.08)",
+    dangerSurface: "#fee2e2",
+    dangerBorder: "#f87171",
+    successSurface: "#dcfce7",
+    successBorder: "#22c55e",
+    dangerText: "#991b1b",
+    successText: "#166534"
+  }
+};
+
+const createStyles = (theme: ThemeColors) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: theme.background,
+      paddingHorizontal: 16,
+      paddingTop: 24
+    },
+    heading: {
+      fontSize: 28,
+      fontWeight: "700",
+      marginBottom: 4,
+      color: theme.heading
+    },
+    headerRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 12,
+      marginBottom: 12
+    },
+    headerTitleBlock: {
+      flex: 1
+    },
+    headerOverallCard: {
+      flex: 1,
+      backgroundColor: theme.surface,
+      borderRadius: 12,
+      padding: 12,
+      borderWidth: 1,
+      borderColor: theme.border,
+      justifyContent: "space-between",
+      alignItems: "center",
+      flexDirection: "row",
+      gap: 12
+    },
+    themeToggle: {
+      backgroundColor: theme.surface,
+      borderColor: theme.border,
+      borderWidth: 1,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: 10
+    },
+    themeToggleText: {
+      color: theme.heading,
+      fontWeight: "700"
+    },
+    connectionInfo: {
+      fontSize: 12,
+      color: theme.textMuted,
+      marginBottom: 12
+    },
+    calendarSection: {
+      backgroundColor: theme.surface,
+      borderRadius: 12,
+      padding: 12,
+      marginBottom: 16,
+      shadowColor: "#000",
+      shadowOpacity: 0.05,
+      shadowRadius: 6,
+      shadowOffset: { width: 0, height: 2 },
+      elevation: 1,
+      borderWidth: 1,
+      borderColor: theme.border
+    },
+    calendarHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      marginBottom: 8
+    },
+    calendarNav: {
+      padding: 6
+    },
+    calendarNavText: {
+      fontSize: 18,
+      fontWeight: "600",
+      color: theme.heading
+    },
+    calendarMonthLabel: {
+      fontSize: 16,
+      fontWeight: "600",
+      color: theme.heading
+    },
+    calendarWeekdays: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      marginBottom: 8
+    },
+    calendarWeekdayLabel: {
+      width: "14.2857%",
+      textAlign: "center",
+      fontSize: 12,
+      color: theme.heading,
+      fontWeight: "600"
+    },
+    calendarGrid: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      marginBottom: 8
+    },
+    calendarDay: {
+      flexBasis: "14.2857%",
+      maxWidth: "14.2857%",
+      aspectRatio: 1,
+      borderRadius: 8,
+      marginBottom: 6,
+      alignItems: "center",
+      justifyContent: "center",
+      borderWidth: 1,
+      borderColor: theme.border
+    },
+    calendarDayImproved: {
+      backgroundColor: theme.successSurface,
+      borderColor: theme.successBorder
+    },
+    calendarDayNeedsWork: {
+      backgroundColor: theme.dangerSurface,
+      borderColor: theme.dangerBorder
+    },
+    calendarDaySelected: {
+      backgroundColor: theme.primary,
+      borderColor: theme.primary
+    },
+    calendarDayFaded: {
+      opacity: 0.5
+    },
+    calendarDayText: {
+      fontWeight: "600",
+      color: theme.heading
+    },
+    calendarDayTextSelected: {
+      color: "#fff"
+    },
+    calendarDayTextFaded: {
+      color: theme.textMuted
+    },
+    calendarDayTextImproved: {
+      color: theme.successText
+    },
+    calendarDayTextNeedsWork: {
+      color: theme.dangerText
+    },
+    todayButton: {
+      alignSelf: "flex-end",
+      paddingVertical: 4,
+      paddingHorizontal: 8
+    },
+    todayButtonText: {
+      color: theme.primary,
+      fontWeight: "600"
+    },
+    calendarHint: {
+      marginTop: 4,
+      fontSize: 12,
+      color: theme.textMuted
+    },
+    selectedDateLabel: {
+      fontSize: 16,
+      fontWeight: "600",
+      marginBottom: 8,
+      color: theme.heading
+    },
+    daySummaryRow: {
+      flexDirection: "row",
+      gap: 12,
+      marginBottom: 12,
+      flexWrap: "wrap"
+    },
+    daySummaryCard: {
+      flex: 1,
+      minWidth: 160,
+      backgroundColor: theme.surface,
+      borderRadius: 12,
+      padding: 12,
+      borderWidth: 1,
+      borderColor: theme.border
+    },
+    daySummaryPositive: {
+      backgroundColor: theme.successSurface,
+      borderColor: theme.successBorder
+    },
+    daySummaryNegative: {
+      backgroundColor: theme.dangerSurface,
+      borderColor: theme.dangerBorder
+    },
+    daySummaryNeutral: {
+      backgroundColor: theme.neutralSurface
+    },
+    daySummaryLabel: {
+      fontSize: 12,
+      color: theme.textMuted,
+      textTransform: "uppercase",
+      letterSpacing: 0.5
+    },
+    daySummaryValue: {
+      fontSize: 28,
+      fontWeight: "700",
+      color: theme.textPrimary
+    },
+    daySummaryMeta: {
+      fontSize: 12,
+      color: theme.textMuted
+    },
+    overallScoreCard: {
+      minWidth: 140,
+      padding: 12,
+      borderRadius: 12,
+      backgroundColor: theme.surfaceStrong,
+      justifyContent: "center"
+    },
+    overallScoreLabel: {
+      color: theme.primary,
+      fontSize: 12,
+      textTransform: "uppercase",
+      marginBottom: 2,
+      fontWeight: "700"
+    },
+    overallScoreValue: {
+      fontSize: 16,
+      fontWeight: "700",
+      color: theme.textPrimary
+    },
+    headerIdentity: {
+      flexShrink: 0,
+      flex: 1
+    },
+    headerScoreBlock: {
+      alignItems: "flex-start",
+      justifyContent: "center",
+      paddingTop: 2
+    },
+    chartSection: {
+      backgroundColor: theme.surface,
+      borderRadius: 12,
+      padding: 12,
+      marginBottom: 12,
+      borderWidth: 1,
+      borderColor: theme.border
+    },
+    chartHeaderRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      marginBottom: 8
+    },
+    chartTitle: {
+      fontSize: 16,
+      fontWeight: "700",
+      color: theme.heading
+    },
+    chartEmpty: {
+      color: theme.textMuted,
+      fontSize: 13
+    },
+    chartScrollContent: {
+      paddingVertical: 4
+    },
+    chartTrack: {
+      flexDirection: "row",
+      alignItems: "flex-end",
+      position: "relative",
+      backgroundColor: theme.chartTrack,
+      borderRadius: 10,
+      paddingHorizontal: 0,
+      paddingVertical: 8,
+      marginBottom: 6
+    },
+    chartWrapper: {
+      flexDirection: "row",
+      alignItems: "flex-end"
+    },
+    chartBar: {
+      width: 12,
+      borderRadius: 6
+    },
+    chartFooter: {
+      marginTop: 4,
+      fontSize: 12,
+      color: theme.textMuted
+    },
+    chartXAxisLabels: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      marginTop: 6,
+      paddingHorizontal: 4
+    },
+    chartXAxisText: {
+      fontSize: 12,
+      color: theme.textPrimary
+    },
+    candleContainer: {
+      width: 12,
+      position: "relative"
+    },
+    candleWick: {
+      position: "absolute",
+      width: 2,
+      left: 5
+    },
+    candleBody: {
+      position: "absolute",
+      left: 0,
+      width: 12,
+      borderRadius: 4
+    },
+    yAxis: {
+      width: 52,
+      justifyContent: "space-between",
+      marginRight: -20,
+      transform: [{ translateY: -37 }]
+    },
+    yAxisLabel: {
+      fontSize: 12,
+      color: theme.textPrimary,
+      textAlign: "right",
+      fontVariant: ["tabular-nums"]
+    },
+    chartGridLine: {
+      position: "absolute",
+      left: 0,
+      height: 1,
+      backgroundColor: theme.gridLine
+    },
+    chartActionText: {
+      color: theme.primary,
+      fontWeight: "600"
+    },
+    chartHeaderActions: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8
+    },
+    chartToggleButton: {
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: 999,
+      backgroundColor: "#e0f2fe",
+      borderWidth: 1,
+      borderColor: "#bfdbfe"
+    },
+    chartToggleText: {
+      color: "#0f172a",
+      fontWeight: "600",
+      fontSize: 12
+    },
+    chartTooltip: {
+      position: "absolute",
+      backgroundColor: theme.chartTooltip,
+      padding: 10,
+      borderRadius: 10,
+      width: 160,
+      gap: 4,
+      shadowColor: "#000",
+      shadowOpacity: 0.1,
+      shadowRadius: 6,
+      shadowOffset: { width: 0, height: 2 },
+      elevation: 4,
+      zIndex: 3
+    },
+    chartTooltipTitle: {
+      color: theme.textPrimary,
+      fontWeight: "700",
+      fontSize: 13
+    },
+    chartTooltipText: {
+      color: theme.textPrimary,
+      fontSize: 12
+    },
+    chartTooltipClose: {
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: 6,
+      backgroundColor: "#7f1d1d"
+    },
+    chartTooltipClosePressed: {
+      backgroundColor: "#991b1b"
+    },
+    chartTooltipCloseText: {
+      color: "#fecdd3",
+      fontWeight: "600",
+      fontSize: 12
+    },
+    chartTooltipActions: {
+      flexDirection: "row",
+      gap: 8,
+      marginTop: 6
+    },
+    chartTooltipPrimary: {
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: 6,
+      backgroundColor: theme.surfaceStrong
+    },
+    chartTooltipPrimaryPressed: {
+      backgroundColor: theme.surface
+    },
+    chartTooltipPrimaryText: {
+      color: theme.heading,
+      fontWeight: "600",
+      fontSize: 12
+    },
+    chartDismissLayer: {
+      ...StyleSheet.absoluteFillObject,
+      zIndex: 2
+    },
+    chartModalContainer: {
+      flex: 1,
+      backgroundColor: theme.modalBackground,
+      paddingHorizontal: 16,
+      paddingTop: 16
+    },
+    chartModalHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      marginBottom: 12
+    },
+    inputRow: {
+      flexDirection: "row",
+      gap: 8,
+      marginBottom: 8,
+      alignItems: "flex-end"
+    },
+    input: {
+      flex: 1,
+      backgroundColor: theme.inputBackground,
+      borderRadius: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      fontSize: 16,
+      borderWidth: 1,
+      borderColor: theme.border,
+      color: theme.inputText
+    },
+    addButton: {
+      backgroundColor: theme.primary,
+      paddingHorizontal: 16,
+      alignItems: "center",
+      justifyContent: "center",
+      borderRadius: 8
+    },
+    addButtonDisabled: {
+      opacity: 0.5
+    },
+    addButtonText: {
+      color: "#fff",
+      fontWeight: "600"
+    },
+    errorText: {
+      color: "#dc2626",
+      marginBottom: 8
+    },
+    loader: {
+      marginTop: 32
+    },
+    todoRow: {
+      backgroundColor: theme.surface,
+      padding: 12,
+      borderRadius: 10,
+      marginBottom: 10,
+      gap: 12,
+      borderWidth: 1,
+      borderColor: theme.border
+    },
+    todoRowGoal: {
+      backgroundColor: "rgba(16, 185, 129, 0.18)",
+      borderColor: "#34d399"
+    },
+    todoHeaderRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12
+    },
+    checkbox: {
+      width: 24,
+      height: 24,
+      borderRadius: 6,
+      borderWidth: 2,
+      borderColor: theme.border,
+      alignItems: "center",
+      justifyContent: "center"
+    },
+    checkboxDone: {
+      backgroundColor: theme.primary,
+      borderColor: theme.primary
+    },
+    checkboxMark: {
+      color: "#fff",
+      fontWeight: "700"
+    },
+    todoText: {
+      flex: 1,
+      fontSize: 16,
+      color: theme.textPrimary
+    },
+    todoTextDone: {
+      textDecorationLine: "line-through",
+      color: theme.textMuted
+    },
+    deleteButton: {
+      paddingHorizontal: 10,
+      paddingVertical: 4
+    },
+    deleteText: {
+      color: "#ef4444",
+      fontWeight: "600"
+    },
+    emptyState: {
+      textAlign: "center",
+      color: theme.textMuted,
+      marginTop: 32,
+      fontSize: 16
+    },
+    emptyList: {
+      flexGrow: 1,
+      justifyContent: "center"
+    },
+    scoreInputWrapper: {
+      backgroundColor: theme.inputBackground,
+      borderRadius: 8,
+      paddingHorizontal: 8,
+      paddingVertical: 6,
+      borderWidth: 1,
+      borderColor: theme.border,
+      width: 120,
+      flexShrink: 0
+    },
+    scoreInputLabel: {
+      fontSize: 10,
+      color: theme.textMuted,
+      marginBottom: 2,
+      textTransform: "uppercase"
+    },
+    scoreNumericInput: {
+      fontSize: 16,
+      fontWeight: "600",
+      color: theme.heading
+    },
+    scorePill: {
+      backgroundColor: theme.pillBackground,
+      borderRadius: 999,
+      paddingHorizontal: 10,
+      paddingVertical: 4
+    },
+    scorePillText: {
+      color: theme.heading,
+      fontWeight: "700",
+      fontSize: 12
+    },
+    scoreMetaRow: {
+      flexDirection: "row",
+      justifyContent: "space-between"
+    },
+    scoreMetaText: {
+      fontSize: 12,
+      color: theme.textMuted
+    },
+    scoreStatusMessage: {
+      fontSize: 13,
+      color: theme.textPrimary,
+      fontWeight: "500"
+    },
+    weeklyDeleteButton: {
+      alignSelf: "flex-start",
+      marginTop: 4,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: 6,
+      backgroundColor: "#fef3c7"
+    },
+    weeklyDeleteButtonText: {
+      color: "#92400e",
+      fontSize: 12,
+      fontWeight: "600"
+    },
+    weeklyControls: {
+      marginBottom: 12,
+      gap: 8
+    },
+    weeklyToggle: {
+      paddingVertical: 8,
+      paddingHorizontal: 12,
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: theme.border,
+      backgroundColor: theme.surface
+    },
+    weeklyToggleActive: {
+      backgroundColor: theme.primary,
+      borderColor: theme.primary
+    },
+    weeklyToggleText: {
+      textAlign: "center",
+      color: theme.heading,
+      fontWeight: "600"
+    },
+    weeklyToggleTextActive: {
+      color: "#fff"
+    },
+    weeklyHint: {
+      fontSize: 12,
+      color: theme.textMuted
+    },
+    weeklyDaysRow: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 8
+    },
+    weeklyDayChip: {
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: theme.border,
+      backgroundColor: theme.chipBackground
+    },
+    weeklyDayChipActive: {
+      backgroundColor: theme.primary,
+      borderColor: theme.primary
+    },
+    weeklyDayChipText: {
+      color: theme.heading,
+      fontSize: 12,
+      fontWeight: "600"
+    },
+    weeklyDayChipTextActive: {
+      color: "#fff"
+    },
+    scoreSliderWrapper: {
+      width: "100%",
+      paddingVertical: 4
+    },
+    scoreSliderDisabled: {
+      opacity: 0.4
+    },
+    scoreSliderTrack: {
+      height: 32,
+      justifyContent: "center",
+      position: "relative"
+    },
+    scoreSliderBaseRegion: {
+      position: "absolute",
+      left: 0,
+      height: 8,
+      borderRadius: 999,
+      backgroundColor: "#dbeafe"
+    },
+    scoreSliderBonusRegion: {
+      position: "absolute",
+      height: 8,
+      borderRadius: 999,
+      backgroundColor: "#fef3c7"
+    },
+    scoreSliderBaseFill: {
+      position: "absolute",
+      left: 0,
+      height: 8,
+      borderRadius: 999,
+      backgroundColor: theme.primary
+    },
+    scoreSliderBonusFill: {
+      position: "absolute",
+      height: 8,
+      borderRadius: 999,
+      backgroundColor: "#f97316"
+    },
+    scoreSliderBaseMarker: {
+      position: "absolute",
+      top: 4,
+      width: 2,
+      height: 16,
+      backgroundColor: "#f97316",
+      marginLeft: -1
+    },
+    scoreSliderThumb: {
+      position: "absolute",
+      width: 20,
+      height: 20,
+      borderRadius: 10,
+      backgroundColor: "#fff",
+      borderWidth: 2,
+      borderColor: theme.primary,
+      marginLeft: -10,
+      top: 6
+    },
+    modalContainer: {
+      flex: 1,
+      backgroundColor: theme.modalBackground,
+      paddingHorizontal: 16,
+      paddingTop: 24
+    },
+    modalHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      marginBottom: 12
+    },
+    modalLabel: {
+      fontSize: 12,
+      color: theme.textMuted,
+      textTransform: "uppercase",
+      letterSpacing: 1
+    },
+    modalTitle: {
+      fontSize: 24,
+      fontWeight: "700",
+      color: theme.heading
+    },
+    closeButton: {
+      paddingVertical: 8,
+      paddingHorizontal: 12,
+      backgroundColor: theme.primary,
+      borderRadius: 8
+    },
+    closeButtonText: {
+      color: "#fff",
+      fontWeight: "600"
+    },
+    authModalBackdrop: {
+      flex: 1,
+      backgroundColor: "rgba(15, 23, 42, 0.65)",
+      alignItems: "center",
+      justifyContent: "center",
+      padding: 20
+    },
+    authModalGlow: {
+      position: "absolute",
+      width: 260,
+      height: 260,
+      borderRadius: 130,
+      backgroundColor: "rgba(99, 102, 241, 0.3)",
+      top: 120
+    },
+    authCard: {
+      width: "100%",
+      maxWidth: 420,
+      backgroundColor: theme.surface,
+      borderRadius: 20,
+      padding: 20,
+      shadowColor: "#000",
+      shadowOpacity: 0.12,
+      shadowRadius: 16,
+      shadowOffset: { width: 0, height: 10 },
+      elevation: 8
+    },
+    authTitle: {
+      fontSize: 20,
+      fontWeight: "700",
+      color: theme.textPrimary,
+      marginBottom: 12
+    },
+    authToggleRow: {
+      flexDirection: "row",
+      gap: 8,
+      marginBottom: 12
+    },
+    authToggle: {
+      flex: 1,
+      borderRadius: 10,
+      paddingVertical: 10,
+      backgroundColor: theme.surfaceStrong,
+      alignItems: "center",
+      borderWidth: 1,
+      borderColor: "transparent"
+    },
+    authToggleActive: {
+      backgroundColor: theme.primary,
+      borderColor: theme.primary
+    },
+    authToggleText: {
+      color: theme.heading,
+      fontWeight: "700"
+    },
+    authToggleTextActive: {
+      color: "#fff"
+    },
+    authInputGroup: {
+      marginBottom: 10
+    },
+    authInputLabel: {
+      fontSize: 12,
+      fontWeight: "700",
+      color: theme.textMuted,
+      marginBottom: 4,
+      textTransform: "uppercase"
+    },
+    authInput: {
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: theme.border,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      fontSize: 16,
+      backgroundColor: theme.inputBackground,
+      color: theme.inputText
+    },
+    authErrorText: {
+      color: "#b91c1c",
+      marginTop: 4,
+      marginBottom: 8
+    },
+    authPrimaryButton: {
+      backgroundColor: theme.primary,
+      borderRadius: 12,
+      paddingVertical: 12,
+      alignItems: "center",
+      marginTop: 8,
+      shadowColor: theme.primary,
+      shadowOpacity: 0.25,
+      shadowRadius: 12,
+      shadowOffset: { width: 0, height: 8 },
+      elevation: 4
+    },
+    authPrimaryButtonDisabled: {
+      opacity: 0.6
+    },
+    authPrimaryButtonText: {
+      color: "#fff",
+      fontWeight: "700",
+      fontSize: 16
+    },
+    authSecondaryButton: {
+      marginTop: 10,
+      alignItems: "center",
+      paddingVertical: 10
+    },
+    authSecondaryButtonText: {
+      color: theme.primary,
+      fontWeight: "700"
+    },
+    authStatusRow: {
+      backgroundColor: theme.surface,
+      borderRadius: 12,
+      padding: 14,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      flex: 1,
+      borderWidth: 1,
+      borderColor: theme.border,
+      marginBottom: 0
+    },
+    authStatusLabel: {
+      color: theme.primary,
+      fontSize: 12,
+      fontWeight: "700",
+      textTransform: "uppercase"
+    },
+    authStatusValue: {
+      color: theme.textPrimary,
+      fontSize: 16,
+      fontWeight: "700"
+    },
+    authStatusActions: {
+      flexDirection: "row",
+      gap: 8,
+      alignItems: "center"
+    },
+    authChipPrimary: {
+      backgroundColor: theme.primary,
+      paddingVertical: 8,
+      paddingHorizontal: 12,
+      borderRadius: 999
+    },
+    authChipPrimaryText: {
+      color: "#fff",
+      fontWeight: "700"
+    },
+    authChipSecondary: {
+      paddingVertical: 8,
+      paddingHorizontal: 12,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: theme.primary
+    },
+    authChipSecondaryText: {
+      color: theme.primary,
+      fontWeight: "700"
+    }
+  });
+
+type ThemedStyles = ReturnType<typeof createStyles>;
+
 const CandlestickChart: React.FC<{
   series: CandlePoint[];
   height?: number;
   onSelectDay?: (date: string) => void;
-}> = ({ series, height, onSelectDay }) => {
+  styles: ThemedStyles;
+}> = ({ series, height, onSelectDay, styles }) => {
   const { width: screenWidth } = useWindowDimensions();
   const chartHeight = height ?? 180;
   const verticalPadding = 8;
@@ -414,6 +1385,7 @@ const ScoreSlider: React.FC<ScoreSliderProps> = ({
   max,
   baseTarget,
   disabled,
+  styles,
   onChange,
   onComplete
 }) => {
@@ -553,6 +1525,8 @@ export default function App() {
   const today = formatDate(new Date());
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const isLandscape = screenWidth > screenHeight;
+  const [theme, setTheme] = useState<ThemeName>("dark");
+  const styles = useMemo(() => createStyles(THEME_CONFIG[theme]), [theme]);
   const [todos, setTodos] = useState<Todo[]>([]);
   const [title, setTitle] = useState("");
   const [scoreMaxInput, setScoreMaxInput] = useState("10");
@@ -583,6 +1557,10 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [focusDayOnly, setFocusDayOnly] = useState(false);
+  const toggleTheme = useCallback(
+    () => setTheme((prev) => (prev === "dark" ? "light" : "dark")),
+    []
+  );
 
   const calendarDays = useMemo(
     () => buildCalendarDays(visibleMonth),
@@ -998,6 +1976,7 @@ export default function App() {
           max={item.scoreMax}
           baseTarget={baseTarget}
           disabled={sliderDisabled}
+          styles={styles}
           onChange={(value) => handleScoreDraftChange(item.id, value)}
           onComplete={(value) => handleScoreSubmit(item, value)}
         />
@@ -1059,7 +2038,7 @@ export default function App() {
           </Text>
         </View>
         <View style={styles.overallScoreCard}>
-          <Text style={styles.overallScoreLabel}>Overall Score after{"\n"}{formatDisplayDate(selectedDate)}</Text>
+          <Text style={styles.overallScoreLabel}>Score after{"\n"}{formatDisplayDate(selectedDate)}</Text>
           <Text style={styles.overallScoreValue}>
             {overallScoreForSelected.toFixed(2)}
           </Text>
@@ -1197,7 +2176,7 @@ export default function App() {
 
   return (
     <SafeAreaView style={styles.container}>
-      <StatusBar style="auto" />
+      <StatusBar style={theme === "dark" ? "light" : "dark"} />
       <Modal transparent animationType="fade" visible={authVisible}>
         <View style={styles.authModalBackdrop}>
           <View style={styles.authModalGlow} />
@@ -1303,19 +2282,24 @@ export default function App() {
       </Modal>
       <View style={styles.headerRow}>
         <View style={styles.headerOverallCard}>
-          <Text style={styles.overallScoreLabel}>Overall Score</Text>
-          <Text style={styles.overallScoreValue}>{overallScore.toFixed(2)}</Text>
-        </View>
-        <View style={styles.authStatusRow}>
-          <View>
+          <View style={styles.headerIdentity}>
             <Text style={styles.authStatusLabel}>
-              {currentUser ? "Signed in" : "Guest mode"}
+              {currentUser ? "Username" : "Guest mode"}
             </Text>
             <Text style={styles.authStatusValue}>
               {currentUser ? currentUser.username : "No account linked"}
             </Text>
           </View>
+          <View style={styles.headerScoreBlock}>
+            <Text style={styles.overallScoreLabel}>Score</Text>
+            <Text style={styles.overallScoreValue}>{overallScore.toFixed(2)}</Text>
+          </View>
           <View style={styles.authStatusActions}>
+            <TouchableOpacity style={styles.themeToggle} onPress={toggleTheme}>
+              <Text style={styles.themeToggleText}>
+                {theme === "dark" ? "Light mode" : "Dark mode"}
+              </Text>
+            </TouchableOpacity>
             {currentUser ? (
               <TouchableOpacity style={styles.authChipSecondary} onPress={handleLogout}>
                 <Text style={styles.authChipSecondaryText}>Log out</Text>
@@ -1347,7 +2331,11 @@ export default function App() {
             {focusDayOnly ? "No data for this day yet." : "No scored days yet."}
           </Text>
         ) : (
-          <CandlestickChart series={chartData} onSelectDay={handleSelectDate} />
+          <CandlestickChart
+            series={chartData}
+            onSelectDay={handleSelectDate}
+            styles={styles}
+          />
         )}
       </View>
 
@@ -1380,10 +2368,12 @@ export default function App() {
           {calendarDays.map((day) => {
             const isSelected = day.iso === selectedDate;
             const performance = stats.dailyResults[day.iso];
+            const isImproved = performance !== undefined && performance.percent >= 0.5;
+            const needsWork = performance !== undefined && performance.percent < 0.5;
             const calendarStatusStyle =
               performance === undefined
                 ? null
-                : performance.percent >= 0.5
+                : isImproved
                 ? styles.calendarDayImproved
                 : styles.calendarDayNeedsWork;
             return (
@@ -1401,7 +2391,9 @@ export default function App() {
                   style={[
                     styles.calendarDayText,
                     !day.isCurrentMonth && styles.calendarDayTextFaded,
-                    isSelected && styles.calendarDayTextSelected
+                    isSelected && styles.calendarDayTextSelected,
+                    !isSelected && isImproved && styles.calendarDayTextImproved,
+                    !isSelected && needsWork && styles.calendarDayTextNeedsWork
                   ]}
                 >
                   {day.label}
@@ -1462,857 +2454,10 @@ export default function App() {
             series={chartData}
             height={isLandscape ? Math.max(screenHeight - 120, 220) : 260}
             onSelectDay={handleSelectDate}
+            styles={styles}
           />
         </SafeAreaView>
       </Modal>
     </SafeAreaView>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#0f172a",
-    paddingHorizontal: 16,
-    paddingTop: 24
-  },
-  heading: {
-    fontSize: 28,
-    fontWeight: "700",
-    marginBottom: 4
-  },
-  headerRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 12,
-    marginBottom: 12
-  },
-  headerTitleBlock: {
-    flex: 1
-  },
-  headerOverallCard: {
-    flex: 1,
-    backgroundColor: "rgba(17, 24, 39, 0.85)",
-    borderRadius: 12,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: "#c7d2fe",
-    justifyContent: "center",
-    marginRight: 8
-  },
-  connectionInfo: {
-    fontSize: 12,
-    color: "#6b7280",
-    marginBottom: 12
-  },
-  calendarSection: {
-    backgroundColor: "rgba(17, 24, 39, 0.85)",
-    borderRadius: 12,
-    padding: 12,
-    marginBottom: 16,
-    shadowColor: "#000",
-    shadowOpacity: 0.05,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 1,
-    borderWidth: 1,
-    borderColor: "#e0e7ff"
-  },
-  calendarHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 8
-  },
-  calendarNav: {
-    padding: 6
-  },
-  calendarNavText: {
-    fontSize: 18,
-    fontWeight: "600",
-    color: "#4338ca"
-  },
-  calendarMonthLabel: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: "#312e81"
-  },
-  calendarWeekdays: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    marginBottom: 8
-  },
-  calendarWeekdayLabel: {
-    width: "14.2857%",
-    textAlign: "center",
-    fontSize: 12,
-    color: "#a5b4fc",
-    fontWeight: "600"
-  },
-  calendarGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    marginBottom: 8
-  },
-  calendarDay: {
-    flexBasis: "14.2857%",
-    maxWidth: "14.2857%",
-    aspectRatio: 1,
-    borderRadius: 8,
-    marginBottom: 6,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: "#e0e7ff"
-  },
-  calendarDayImproved: {
-    backgroundColor: "#075a24ff",
-    borderColor: "#77ffa6ff"
-  },
-  calendarDayNeedsWork: {
-    backgroundColor: "#fee2e2",
-    borderColor: "#f87171"
-  },
-  calendarDaySelected: {
-    backgroundColor: "#4f46e5",
-    borderColor: "#4f46e5"
-  },
-  calendarDayFaded: {
-    opacity: 0.5
-  },
-  calendarDayText: {
-    fontWeight: "600",
-    color: "#312e81"
-  },
-  calendarDayTextSelected: {
-    color: "#fff"
-  },
-  calendarDayTextFaded: {
-    color: "#94a3b8"
-  },
-  todayButton: {
-    alignSelf: "flex-end",
-    paddingVertical: 4,
-    paddingHorizontal: 8
-  },
-  todayButtonText: {
-    color: "#4f46e5",
-    fontWeight: "600"
-  },
-  calendarHint: {
-    marginTop: 4,
-    fontSize: 12,
-    color: "#6b7280"
-  },
-  selectedDateLabel: {
-    fontSize: 16,
-    fontWeight: "600",
-    marginBottom: 8,
-    color: "#312e81"
-  },
-  daySummaryRow: {
-    flexDirection: "row",
-    gap: 12,
-    marginBottom: 12,
-    flexWrap: "wrap"
-  },
-  daySummaryCard: {
-    flex: 1,
-    minWidth: 160,
-    backgroundColor: "rgba(17, 24, 39, 0.8)",
-    borderRadius: 12,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: "#c7d2fe"
-  },
-  daySummaryPositive: {
-    backgroundColor: "rgba(16, 185, 129, 0.18)",
-    borderColor: "#34d399"
-  },
-  daySummaryNegative: {
-    backgroundColor: "rgba(248, 113, 113, 0.18)",
-    borderColor: "#f87171"
-  },
-  daySummaryNeutral: {
-    backgroundColor: "#f3f4f6"
-  },
-  daySummaryLabel: {
-    fontSize: 12,
-    color: "#334155",
-    textTransform: "uppercase",
-    letterSpacing: 0.5
-  },
-  daySummaryValue: {
-    fontSize: 28,
-    fontWeight: "700",
-    color: "#111827"
-  },
-  daySummaryMeta: {
-    fontSize: 12,
-    color: "#475569"
-  },
-  overallScoreCard: {
-    minWidth: 140,
-    padding: 12,
-    borderRadius: 12,
-    backgroundColor: "#1f2937",
-    justifyContent: "center"
-  },
-  overallScoreLabel: {
-    color: "#4338ca",
-    fontSize: 12,
-    textTransform: "uppercase",
-    marginBottom: 4
-  },
-  overallScoreValue: {
-    fontSize: 20,
-    fontWeight: "700",
-    color: "#f8fafc"
-  },
-  chartSection: {
-    backgroundColor: "rgba(17, 24, 39, 0.85)",
-    borderRadius: 12,
-    padding: 12,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: "#e0e7ff"
-  },
-  chartHeaderRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 8
-  },
-  chartTitle: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: "#312e81"
-  },
-  chartEmpty: {
-    color: "#6b7280",
-    fontSize: 13
-  },
-  chartScrollContent: {
-    paddingVertical: 4
-  },
-  chartTrack: {
-    flexDirection: "row",
-    alignItems: "flex-end",
-    position: "relative",
-    backgroundColor: "#0f172a",
-    borderRadius: 10,
-    paddingHorizontal: 0,
-    paddingVertical: 8,
-    marginBottom: 6
-  },
-  chartWrapper: {
-    flexDirection: "row",
-    alignItems: "flex-end"
-  },
-  chartBar: {
-    width: 12,
-    borderRadius: 6
-  },
-  chartFooter: {
-    marginTop: 4,
-    fontSize: 12,
-    color: "#6b7280"
-  },
-  chartXAxisLabels: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    marginTop: 6,
-    paddingHorizontal: 4
-  },
-  chartXAxisText: {
-    fontSize: 12,
-    color: "#ffffffff"
-  },
-  candleContainer: {
-    width: 12,
-    position: "relative"
-  },
-  candleWick: {
-    position: "absolute",
-    width: 2,
-    left: 5
-  },
-  candleBody: {
-    position: "absolute",
-    left: 0,
-    width: 12,
-    borderRadius: 4
-  },
-  yAxis: {
-    width: 52,
-    justifyContent: "space-between",
-    marginRight: -20,
-    transform: [{ translateY: -37 }]
-  },
-  yAxisLabel: {
-    fontSize: 12,
-    color: "#ffffffff",
-    textAlign: "right",
-    fontVariant: ["tabular-nums"]
-  },
-  chartGridLine: {
-    position: "absolute",
-    left: 0,
-    height: 1,
-    backgroundColor: "rgba(255,255,255,0.08)"
-  },
-  chartActionText: {
-    color: "#4f46e5",
-    fontWeight: "600"
-  },
-  chartHeaderActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8
-  },
-  chartToggleButton: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: "#e0f2fe",
-    borderWidth: 1,
-    borderColor: "#bfdbfe"
-  },
-  chartToggleText: {
-    color: "#0f172a",
-    fontWeight: "600",
-    fontSize: 12
-  },
-  chartTooltip: {
-    position: "absolute",
-    backgroundColor: "#0f172a",
-    padding: 10,
-    borderRadius: 10,
-    width: 160,
-    gap: 4,
-    shadowColor: "#000",
-    shadowOpacity: 0.1,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 4,
-    zIndex: 3
-  },
-  chartTooltipTitle: {
-    color: "#fff",
-    fontWeight: "700",
-    fontSize: 13
-  },
-  chartTooltipText: {
-    color: "#e2e8f0",
-    fontSize: 12
-  },
-  chartTooltipClose: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-    backgroundColor: "#7f1d1d"
-  },
-  chartTooltipClosePressed: {
-    backgroundColor: "#991b1b"
-  },
-  chartTooltipCloseText: {
-    color: "#fecdd3",
-    fontWeight: "600",
-    fontSize: 12
-  },
-  chartTooltipActions: {
-    flexDirection: "row",
-    gap: 8,
-    marginTop: 6
-  },
-  chartTooltipPrimary: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-    backgroundColor: "#1e293b"
-  },
-  chartTooltipPrimaryPressed: {
-    backgroundColor: "#0f172a"
-  },
-  chartTooltipPrimaryText: {
-    color: "#cbd5f5",
-    fontWeight: "600",
-    fontSize: 12
-  },
-  chartDismissLayer: {
-    ...StyleSheet.absoluteFillObject,
-    zIndex: 2
-  },
-  chartModalContainer: {
-    flex: 1,
-    backgroundColor: "#eef2ff",
-    paddingHorizontal: 16,
-    paddingTop: 16
-  },
-  chartModalHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 12
-  },
-  inputRow: {
-    flexDirection: "row",
-    gap: 8,
-    marginBottom: 8,
-    alignItems: "flex-end"
-  },
-  input: {
-    flex: 1,
-    backgroundColor: "rgba(17, 24, 39, 0.85)",
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 16,
-    borderWidth: 1,
-    borderColor: "#c7d2fe",
-    color: "#312e81"
-  },
-  addButton: {
-    backgroundColor: "#4f46e5",
-    paddingHorizontal: 16,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 8
-  },
-  addButtonDisabled: {
-    opacity: 0.5
-  },
-  addButtonText: {
-    color: "#fff",
-    fontWeight: "600"
-  },
-  errorText: {
-    color: "#dc2626",
-    marginBottom: 8
-  },
-  loader: {
-    marginTop: 32
-  },
-  todoRow: {
-    backgroundColor: "rgba(17, 24, 39, 0.82)",
-    padding: 12,
-    borderRadius: 10,
-    marginBottom: 10,
-    gap: 12,
-    borderWidth: 1,
-    borderColor: "#e0e7ff"
-  },
-  todoRowGoal: {
-    backgroundColor: "rgba(16, 185, 129, 0.18)",
-    borderColor: "#34d399"
-  },
-  todoHeaderRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12
-  },
-  checkbox: {
-    width: 24,
-    height: 24,
-    borderRadius: 6,
-    borderWidth: 2,
-    borderColor: "#a5b4fc",
-    alignItems: "center",
-    justifyContent: "center"
-  },
-  checkboxDone: {
-    backgroundColor: "#4f46e5",
-    borderColor: "#4f46e5"
-  },
-  checkboxMark: {
-    color: "#fff",
-    fontWeight: "700"
-  },
-  todoText: {
-    flex: 1,
-    fontSize: 16
-  },
-  todoTextDone: {
-    textDecorationLine: "line-through",
-    color: "#94a3b8"
-  },
-  deleteButton: {
-    paddingHorizontal: 10,
-    paddingVertical: 4
-  },
-  deleteText: {
-    color: "#ef4444",
-    fontWeight: "600"
-  },
-  emptyState: {
-    textAlign: "center",
-    color: "#6b7280",
-    marginTop: 32,
-    fontSize: 16
-  },
-  emptyList: {
-    flexGrow: 1,
-    justifyContent: "center"
-  },
-  scoreInputWrapper: {
-    backgroundColor: "rgba(255,255,255,0.9)",
-    borderRadius: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    borderWidth: 1,
-    borderColor: "#c7d2fe",
-    width: 120,
-    flexShrink: 0
-  },
-  scoreInputLabel: {
-    fontSize: 10,
-    color: "#6b7280",
-    marginBottom: 2,
-    textTransform: "uppercase"
-  },
-  scoreNumericInput: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: "#312e81"
-  },
-  scorePill: {
-    backgroundColor: "#e0e7ff",
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 4
-  },
-  scorePillText: {
-    color: "#4338ca",
-    fontWeight: "700",
-    fontSize: 12
-  },
-  scoreMetaRow: {
-    flexDirection: "row",
-    justifyContent: "space-between"
-  },
-  scoreMetaText: {
-    fontSize: 12,
-    color: "#64748b"
-  },
-  scoreStatusMessage: {
-    fontSize: 13,
-    color: "#111827",
-    fontWeight: "500"
-  },
-  weeklyDeleteButton: {
-    alignSelf: "flex-start",
-    marginTop: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 6,
-    backgroundColor: "#fef3c7"
-  },
-  weeklyDeleteButtonText: {
-    color: "#92400e",
-    fontSize: 12,
-    fontWeight: "600"
-  },
-  weeklyControls: {
-    marginBottom: 12,
-    gap: 8
-  },
-  weeklyToggle: {
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: "#c7d2fe"
-  },
-  weeklyToggleActive: {
-    backgroundColor: "#4f46e5",
-    borderColor: "#4f46e5"
-  },
-  weeklyToggleText: {
-    textAlign: "center",
-    color: "#312e81",
-    fontWeight: "600"
-  },
-  weeklyToggleTextActive: {
-    color: "#fff"
-  },
-  weeklyHint: {
-    fontSize: 12,
-    color: "#6b7280"
-  },
-  weeklyDaysRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8
-  },
-  weeklyDayChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: "#c7d2fe"
-  },
-  weeklyDayChipActive: {
-    backgroundColor: "#4f46e5",
-    borderColor: "#4f46e5"
-  },
-  weeklyDayChipText: {
-    color: "#312e81",
-    fontSize: 12,
-    fontWeight: "600"
-  },
-  weeklyDayChipTextActive: {
-    color: "#fff"
-  },
-  scoreSliderWrapper: {
-    width: "100%",
-    paddingVertical: 4
-  },
-  scoreSliderDisabled: {
-    opacity: 0.4
-  },
-  scoreSliderTrack: {
-    height: 32,
-    justifyContent: "center",
-    position: "relative"
-  },
-  scoreSliderBaseRegion: {
-    position: "absolute",
-    left: 0,
-    height: 8,
-    borderRadius: 999,
-    backgroundColor: "#dbeafe"
-  },
-  scoreSliderBonusRegion: {
-    position: "absolute",
-    height: 8,
-    borderRadius: 999,
-    backgroundColor: "#fef3c7"
-  },
-  scoreSliderBaseFill: {
-    position: "absolute",
-    left: 0,
-    height: 8,
-    borderRadius: 999,
-    backgroundColor: "#4f46e5"
-  },
-  scoreSliderBonusFill: {
-    position: "absolute",
-    height: 8,
-    borderRadius: 999,
-    backgroundColor: "#f97316"
-  },
-  scoreSliderBaseMarker: {
-    position: "absolute",
-    top: 4,
-    width: 2,
-    height: 16,
-    backgroundColor: "#f97316",
-    marginLeft: -1
-  },
-  scoreSliderThumb: {
-    position: "absolute",
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: "#fff",
-    borderWidth: 2,
-    borderColor: "#4f46e5",
-    marginLeft: -10,
-    top: 6
-  },
-  modalContainer: {
-    flex: 1,
-    backgroundColor: "#eef2ff",
-    paddingHorizontal: 16,
-    paddingTop: 24
-  },
-  modalHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 12
-  },
-  modalLabel: {
-    fontSize: 12,
-    color: "#6b7280",
-    textTransform: "uppercase",
-    letterSpacing: 1
-  },
-  modalTitle: {
-    fontSize: 24,
-    fontWeight: "700",
-    color: "#0f172a"
-  },
-  closeButton: {
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    backgroundColor: "#0f172a",
-    borderRadius: 8
-  },
-  closeButtonText: {
-    color: "#fff",
-    fontWeight: "600"
-  },
-  authModalBackdrop: {
-    flex: 1,
-    backgroundColor: "rgba(15, 23, 42, 0.65)",
-    alignItems: "center",
-    justifyContent: "center",
-    padding: 20
-  },
-  authModalGlow: {
-    position: "absolute",
-    width: 260,
-    height: 260,
-    borderRadius: 130,
-    backgroundColor: "rgba(99, 102, 241, 0.3)",
-    top: 120
-  },
-  authCard: {
-    width: "100%",
-    maxWidth: 420,
-    backgroundColor: "#fff",
-    borderRadius: 20,
-    padding: 20,
-    shadowColor: "#000",
-    shadowOpacity: 0.12,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 10 },
-    elevation: 8
-  },
-  authTitle: {
-    fontSize: 20,
-    fontWeight: "700",
-    color: "#111827",
-    marginBottom: 12
-  },
-  authToggleRow: {
-    flexDirection: "row",
-    gap: 8,
-    marginBottom: 12
-  },
-  authToggle: {
-    flex: 1,
-    borderRadius: 10,
-    paddingVertical: 10,
-    backgroundColor: "#eef2ff",
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: "transparent"
-  },
-  authToggleActive: {
-    backgroundColor: "#4338ca",
-    borderColor: "#4338ca"
-  },
-  authToggleText: {
-    color: "#4338ca",
-    fontWeight: "700"
-  },
-  authToggleTextActive: {
-    color: "#fff"
-  },
-  authInputGroup: {
-    marginBottom: 10
-  },
-  authInputLabel: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#475569",
-    marginBottom: 4,
-    textTransform: "uppercase"
-  },
-  authInput: {
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: "#e2e8f0",
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 16,
-    backgroundColor: "#f8fafc",
-    color: "#0f172a"
-  },
-  authErrorText: {
-    color: "#b91c1c",
-    marginTop: 4,
-    marginBottom: 8
-  },
-  authPrimaryButton: {
-    backgroundColor: "#4338ca",
-    borderRadius: 12,
-    paddingVertical: 12,
-    alignItems: "center",
-    marginTop: 8,
-    shadowColor: "#4338ca",
-    shadowOpacity: 0.25,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 4
-  },
-  authPrimaryButtonDisabled: {
-    opacity: 0.6
-  },
-  authPrimaryButtonText: {
-    color: "#fff",
-    fontWeight: "700",
-    fontSize: 16
-  },
-  authSecondaryButton: {
-    marginTop: 10,
-    alignItems: "center",
-    paddingVertical: 10
-  },
-  authSecondaryButtonText: {
-    color: "#4338ca",
-    fontWeight: "700"
-  },
-  authStatusRow: {
-    backgroundColor: "rgba(17, 24, 39, 0.85)",
-    borderRadius: 12,
-    padding: 14,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    flex: 1,
-    borderWidth: 1,
-    borderColor: "#c7d2fe",
-    marginBottom: 0
-  },
-  authStatusLabel: {
-    color: "#4338ca",
-    fontSize: 12,
-    fontWeight: "700",
-    textTransform: "uppercase"
-  },
-  authStatusValue: {
-    color: "#111827",
-    fontSize: 16,
-    fontWeight: "700"
-  },
-  authStatusActions: {
-    flexDirection: "row",
-    gap: 8,
-    alignItems: "center"
-  },
-  authChipPrimary: {
-    backgroundColor: "#4338ca",
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 999
-  },
-  authChipPrimaryText: {
-    color: "#fff",
-    fontWeight: "700"
-  },
-  authChipSecondary: {
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: "#4338ca"
-  },
-  authChipSecondaryText: {
-    color: "#4338ca",
-    fontWeight: "700"
-  }
-});
