@@ -45,7 +45,9 @@ const env =
 const rawApiUrl =
   env.EXPO_PUBLIC_API_URL && env.EXPO_PUBLIC_API_URL.trim().length > 0
     ? env.EXPO_PUBLIC_API_URL.trim()
-    : "http://localhost:8080";
+    : __DEV__
+    ? "http://localhost:8080"
+    : "https://step-by-step-4pic.onrender.com";
 export const API_URL = rawApiUrl.replace(/\/$/, "");
 
 let currentUserId: number | null = null;

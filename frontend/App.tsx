@@ -18,6 +18,11 @@ import {
   useWindowDimensions
 } from "react-native";
 import {
+  PinchGestureHandler,
+  State as GestureState,
+  GestureHandlerRootView
+} from "react-native-gesture-handler";
+import {
   API_URL,
   AuthUser,
   Todo,
@@ -225,7 +230,7 @@ const THEME_CONFIG: Record<ThemeName, ThemeColors> = {
     inputText: "#e2e8f0",
     chartTrack: "#0f172a",
     chartTooltip: "#0f172a",
-    pillBackground: "#e0e7ff",
+    pillBackground: "rgba(79, 70, 229, 0.18)",
     chipBackground: "#0f172a",
     gridLine: "rgba(255,255,255,0.08)",
     dangerSurface: "#3f1212",
@@ -519,9 +524,10 @@ const createStyles = (theme: ThemeColors) =>
       color: theme.textMuted,
       fontSize: 13
     },
-    chartScrollContent: {
-      paddingVertical: 4
-    },
+  chartScrollContent: {
+    paddingVertical: 4,
+    paddingBottom: 12
+  },
     chartTrack: {
       flexDirection: "row",
       alignItems: "flex-end",
@@ -534,7 +540,8 @@ const createStyles = (theme: ThemeColors) =>
     },
     chartWrapper: {
       flexDirection: "row",
-      alignItems: "flex-end"
+      alignItems: "flex-end",
+      position: "relative"
     },
     chartBar: {
       width: 12,
@@ -551,9 +558,23 @@ const createStyles = (theme: ThemeColors) =>
       marginTop: 6,
       paddingHorizontal: 4
     },
+    chartXAxisOverlay: {
+      position: "absolute",
+      bottom: 0,
+      flexDirection: "row",
+      justifyContent: "space-between",
+      paddingHorizontal: 4
+    },
+    chartXAxisLabelsLandscape: {
+      paddingHorizontal: 8
+    },
     chartXAxisText: {
       fontSize: 12,
       color: theme.textPrimary
+    },
+    chartXAxisTextLandscape: {
+      fontSize: 14,
+      fontWeight: "700"
     },
     candleContainer: {
       width: 12,
@@ -676,11 +697,29 @@ const createStyles = (theme: ThemeColors) =>
       paddingHorizontal: 16,
       paddingTop: 16
     },
+    chartModalContainerFull: {
+      paddingHorizontal: 0,
+      paddingTop: 0
+    },
     chartModalHeader: {
       flexDirection: "row",
       alignItems: "center",
       justifyContent: "space-between",
       marginBottom: 12
+    },
+    chartModalHeaderFull: {
+      paddingHorizontal: 16,
+      paddingTop: 16
+    },
+    chartModalBody: {
+      flex: 1
+    },
+    chartModalBodyFull: {
+      paddingHorizontal: 8,
+      paddingBottom: 8
+    },
+    pageScrollContent: {
+      paddingBottom: 24
     },
     inputRow: {
       flexDirection: "row",
@@ -807,10 +846,12 @@ const createStyles = (theme: ThemeColors) =>
       backgroundColor: theme.pillBackground,
       borderRadius: 999,
       paddingHorizontal: 10,
-      paddingVertical: 4
+      paddingVertical: 4,
+      borderWidth: 1,
+      borderColor: theme.primary
     },
     scorePillText: {
-      color: theme.heading,
+      color: theme.textPrimary,
       fontWeight: "700",
       fontSize: 12
     },
@@ -1155,6 +1196,8 @@ const CandlestickChart: React.FC<{
   styles: ThemedStyles;
 }> = ({ series, height, onSelectDay, styles }) => {
   const { width: screenWidth } = useWindowDimensions();
+  const [scale, setScale] = useState(1);
+  const [scrollOffset, setScrollOffset] = useState(0);
   const chartHeight = height ?? 180;
   const verticalPadding = 8;
   const innerHeight = Math.max(chartHeight - verticalPadding * 2, 1);
@@ -1163,8 +1206,22 @@ const CandlestickChart: React.FC<{
     left: number;
     top: number;
   } | null>(null);
-  const minVal = Math.min(...series.map((c) => c.low));
-  const maxVal = Math.max(...series.map((c) => c.high));
+  const contentWidth = Math.max(screenWidth - 40, 260); // use more of the row
+  const yAxisSpace = 52; // y-axis width + margin tweak
+  // Base chart width fits the available space so all candles are visible initially; pinch-to-zoom can expand.
+  const chartWidth = Math.max(contentWidth - yAxisSpace, 220) * scale;
+  const slotWidth = Math.max(chartWidth / Math.max(series.length, 1), 3.5);
+  const visibleStart = Math.max(0, Math.floor(scrollOffset / Math.max(slotWidth, 0.0001)));
+  const approxVisible = Math.max(
+    1,
+    Math.ceil((contentWidth - yAxisSpace) / Math.max(slotWidth, 0.0001))
+  );
+  const visibleEnd = Math.min(series.length - 1, visibleStart + approxVisible);
+  const visibleSeries =
+    series.length === 0 ? [] : series.slice(visibleStart, visibleEnd + 1);
+  const rangeSeries = visibleSeries.length > 0 ? visibleSeries : series;
+  const minVal = rangeSeries.length > 0 ? Math.min(...rangeSeries.map((c) => c.low)) : 0;
+  const maxVal = rangeSeries.length > 0 ? Math.max(...rangeSeries.map((c) => c.high)) : 0;
   const span = Math.max(maxVal - minVal, 0);
   // Keep a 5% headroom on both ends so the overall score never sits on the edge
   const baseForPadding =
@@ -1173,11 +1230,11 @@ const CandlestickChart: React.FC<{
   const displayMin = minVal - padding;
   const displayMax = maxVal + padding;
   const range = Math.max(displayMax - displayMin, 0.0001);
-  const contentWidth = Math.max(screenWidth - 40, 260); // use more of the row
-  const yAxisSpace = 52; // y-axis width + margin tweak
-  const chartWidth = Math.max(series.length * 20, contentWidth - yAxisSpace + 16);
-  const slotWidth = Math.max(chartWidth / Math.max(series.length, 1), 18);
-  const candleWidth = Math.min(Math.max(slotWidth * 0.8, 14), 38);
+  const slotFillRatio = screenWidth > 600 ? 0.93 : 0.98; // slightly smaller on larger screens, almost full otherwise
+  const candleWidth = Math.max(
+    Math.min(slotWidth * slotFillRatio, slotWidth - 1),
+    3
+  );
   const wickLeft = (candleWidth - 2) / 2;
   const candleRadius = Math.min(6, candleWidth / 2);
 
@@ -1192,191 +1249,233 @@ const CandlestickChart: React.FC<{
       (innerHeight - ((clamped - displayMin) / range) * innerHeight)
     );
   };
-  const startDateLabel = series[0]?.date;
-  const endDateLabel = series[series.length - 1]?.date;
+  const clampedVisibleStart = Math.min(
+    Math.max(visibleStart, 0),
+    Math.max(series.length - 1, 0)
+  );
+  const clampedVisibleEnd = Math.min(
+    Math.max(visibleEnd, clampedVisibleStart),
+    Math.max(series.length - 1, 0)
+  );
+  const startDateLabel = series[clampedVisibleStart]?.date ?? series[0]?.date;
+  const endDateLabel =
+    series[clampedVisibleEnd]?.date ?? series[series.length - 1]?.date;
+
+  const handlePinchEvent = useCallback(
+    (event: { nativeEvent: { scale: number } }) => {
+      const nextScale = Math.min(Math.max(event.nativeEvent.scale, 0.5), 3);
+      setScale(nextScale);
+    },
+    []
+  );
+
+  const handlePinchStateChange = useCallback(
+    (event: { nativeEvent: { scale: number; state: GestureState } }) => {
+      if (
+        event.nativeEvent.state === GestureState.END ||
+        event.nativeEvent.state === GestureState.ACTIVE
+      ) {
+        const nextScale = Math.min(Math.max(event.nativeEvent.scale, 0.5), 3);
+        setScale(nextScale);
+      }
+    },
+    []
+  );
 
   return (
-    <View style={styles.chartWrapper}>
-      <View
-        style={[
-          styles.yAxis,
-          {
-            height: chartHeight,
-            paddingVertical: verticalPadding,
-            position: "relative"
-          }
-        ]}
-      >
-        {tickValues.map((val, idx) => {
-          const labelTop = Math.max(0, valueToY(val) - 10);
-          return (
-            <Text
-              key={idx}
+    <PinchGestureHandler
+      onGestureEvent={handlePinchEvent}
+      onHandlerStateChange={handlePinchStateChange}
+    >
+      <View style={styles.chartWrapper}>
+        <View
+          style={[
+            styles.yAxis,
+            {
+              height: chartHeight,
+              paddingVertical: verticalPadding,
+              position: "relative"
+            }
+          ]}
+        >
+          {tickValues.map((val, idx) => {
+            const labelTop = Math.max(0, valueToY(val) - 10);
+            return (
+              <Text
+                key={idx}
+                style={[
+                  styles.yAxisLabel,
+                  { position: "absolute", top: labelTop }
+                ]}
+              >
+                {val.toFixed(2)}
+              </Text>
+            );
+          })}
+        </View>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          onScroll={(event) => setScrollOffset(event.nativeEvent.contentOffset.x)}
+          scrollEventThrottle={16}
+          contentContainerStyle={styles.chartScrollContent}
+        >
+          <View>
+            <View
               style={[
-                styles.yAxisLabel,
-                { position: "absolute", top: labelTop }
+                styles.chartTrack,
+                {
+                  height: chartHeight,
+                  width: chartWidth,
+                  paddingVertical: verticalPadding
+                }
               ]}
             >
-              {val.toFixed(2)}
-            </Text>
-          );
-        })}
-      </View>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.chartScrollContent}
-      >
-        <View>
-          <View
-            style={[
-              styles.chartTrack,
-              {
-                height: chartHeight,
-                width: chartWidth,
-                paddingVertical: verticalPadding
-              }
-            ]}
-          >
-            {tooltip && (
-              <TouchableWithoutFeedback onPress={() => setTooltip(null)}>
-                <View style={styles.chartDismissLayer} />
-              </TouchableWithoutFeedback>
-            )}
-            {series.map((candle, index) => {
-              const highY = valueToY(candle.high);
-              const lowY = valueToY(candle.low);
-              const openY = valueToY(candle.open);
-              const closeY = valueToY(candle.close);
-              const wickHeight = Math.max(4, lowY - highY);
-              const bodyTop = Math.min(openY, closeY);
-              const bodyHeight = Math.max(6, Math.abs(closeY - openY));
-              const color = !candle.hasData
-                ? "#94a3b8"
-                : candle.close >= candle.open
-                ? "#15803d"
-                : "#b91c1c";
-              const centerX = index * slotWidth + slotWidth / 2;
-              return (
-                <View
-                  key={candle.date}
-                  style={[
-                    styles.candleContainer,
-                    {
-                      marginLeft: 0,
-                      height: chartHeight,
-                      width: slotWidth
+              {tooltip && (
+                <TouchableWithoutFeedback onPress={() => setTooltip(null)}>
+                  <View style={styles.chartDismissLayer} />
+                </TouchableWithoutFeedback>
+              )}
+              {series.map((candle, index) => {
+                const highY = valueToY(candle.high);
+                const lowY = valueToY(candle.low);
+                const openY = valueToY(candle.open);
+                const closeY = valueToY(candle.close);
+                const wickHeight = Math.max(4, lowY - highY);
+                const bodyTop = Math.min(openY, closeY);
+                const bodyHeight = Math.max(6, Math.abs(closeY - openY));
+                const color = !candle.hasData
+                  ? "#94a3b8"
+                  : candle.close >= candle.open
+                  ? "#15803d"
+                  : "#b91c1c";
+                const centerX = index * slotWidth + slotWidth / 2;
+                return (
+                  <View
+                    key={candle.date}
+                    style={[
+                      styles.candleContainer,
+                      {
+                        marginLeft: 0,
+                        height: chartHeight,
+                        width: slotWidth
+                      }
+                    ]}
+                  >
+                  <TouchableOpacity
+                    activeOpacity={0.9}
+                    onPress={() =>
+                      setTooltip({
+                        point: candle,
+                          left: centerX,
+                          top: Math.max(4, Math.min(highY, lowY) - 16)
+                        })
+                      }
+                    >
+                      <View
+                        style={[
+                          styles.candleWick,
+                          {
+                            top: highY,
+                            height: wickHeight,
+                            backgroundColor: color,
+                            left: wickLeft
+                          }
+                        ]}
+                      />
+                      <View
+                        style={[
+                          styles.candleBody,
+                          {
+                            top: bodyTop,
+                            height: bodyHeight,
+                            backgroundColor: candle.hasData ? color : "#e5e7eb",
+                            borderColor: candle.hasData
+                              ? color === "#15803d"
+                                ? "#0f5132"
+                                : "#7f1d1d"
+                              : "#cbd5e1",
+                            borderWidth: 1,
+                            width: candleWidth,
+                            borderRadius: candleRadius,
+                            left: (slotWidth - candleWidth) / 2
+                          }
+                        ]}
+                      />
+                    </TouchableOpacity>
+                  </View>
+                );
+              })}
+          {tooltip && (
+            <View
+              style={[
+                styles.chartTooltip,
+                {
+                      left: Math.max(
+                        4,
+                        Math.min(chartWidth - 160, tooltip.left - 80)
+                      ),
+                      top: Math.max(4, tooltip.top)
                     }
                   ]}
                 >
-                <TouchableOpacity
-                  activeOpacity={0.9}
-                  onPress={() =>
-                    setTooltip({
-                      point: candle,
-                        left: centerX,
-                        top: Math.max(4, Math.min(highY, lowY) - 16)
-                      })
-                    }
-                  >
-                    <View
-                      style={[
-                        styles.candleWick,
-                        {
-                          top: highY,
-                          height: wickHeight,
-                          backgroundColor: color,
-                          left: wickLeft
-                        }
-                      ]}
-                    />
-                    <View
-                      style={[
-                        styles.candleBody,
-                        {
-                          top: bodyTop,
-                          height: bodyHeight,
-                          backgroundColor: candle.hasData ? color : "#e5e7eb",
-                          borderColor: candle.hasData
-                            ? color === "#15803d"
-                              ? "#0f5132"
-                              : "#7f1d1d"
-                            : "#cbd5e1",
-                          borderWidth: 1,
-                          width: candleWidth,
-                          borderRadius: candleRadius,
-                          left: (slotWidth - candleWidth) / 2
-                        }
-                      ]}
-                    />
-                  </TouchableOpacity>
-                </View>
-              );
-            })}
-            {tooltip && (
-              <View
-                style={[
-                  styles.chartTooltip,
-                  {
-                    left: Math.max(
-                      4,
-                      Math.min(chartWidth - 160, tooltip.left - 80)
-                    ),
-                    top: Math.max(4, tooltip.top)
-                  }
-                ]}
-              >
-                <Text style={styles.chartTooltipTitle}>{tooltip.point.date}</Text>
-                {tooltip.point.hasData && tooltip.point.dayMax !== undefined ? (
+                  <Text style={styles.chartTooltipTitle}>{tooltip.point.date}</Text>
+                  {tooltip.point.hasData && tooltip.point.dayMax !== undefined ? (
+                    <Text style={styles.chartTooltipText}>
+                      Day score: {tooltip.point.dayScore ?? 0}/{tooltip.point.dayMax}
+                    </Text>
+                  ) : (
+                    <Text style={styles.chartTooltipText}>No score recorded</Text>
+                  )}
                   <Text style={styles.chartTooltipText}>
-                    Day score: {tooltip.point.dayScore ?? 0}/{tooltip.point.dayMax}
+                    Overall: {tooltip.point.open.toFixed(2)} →{" "}
+                    {tooltip.point.close.toFixed(2)} (
+                    {tooltip.point.close - tooltip.point.open >= 0 ? "+" : ""}
+                    {(tooltip.point.close - tooltip.point.open).toFixed(2)})
                   </Text>
-                ) : (
-                  <Text style={styles.chartTooltipText}>No score recorded</Text>
-                )}
-                <Text style={styles.chartTooltipText}>
-                  Overall: {tooltip.point.open.toFixed(2)} →{" "}
-                  {tooltip.point.close.toFixed(2)} (
-                  {tooltip.point.close - tooltip.point.open >= 0 ? "+" : ""}
-                  {(tooltip.point.close - tooltip.point.open).toFixed(2)})
-                </Text>
-                <View style={styles.chartTooltipActions}>
-                  <Pressable
-                    onPress={() => {
-                      setTooltip(null);
-                      if (onSelectDay) {
-                        onSelectDay(tooltip.point.date);
-                      }
-                    }}
-                    style={({ pressed }) => [
-                      styles.chartTooltipPrimary,
-                      pressed && styles.chartTooltipPrimaryPressed
-                    ]}
-                    accessibilityRole="button"
-                  >
-                    <Text style={styles.chartTooltipPrimaryText}>View day</Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => setTooltip(null)}
-                    style={({ pressed }) => [
-                      styles.chartTooltipClose,
-                      pressed && styles.chartTooltipClosePressed
-                    ]}
-                    accessibilityRole="button"
-                  >
-                    <Text style={styles.chartTooltipCloseText}>Close</Text>
-                  </Pressable>
+                  <View style={styles.chartTooltipActions}>
+                    <Pressable
+                      onPress={() => {
+                        setTooltip(null);
+                        if (onSelectDay) {
+                          onSelectDay(tooltip.point.date);
+                        }
+                      }}
+                      style={({ pressed }) => [
+                        styles.chartTooltipPrimary,
+                        pressed && styles.chartTooltipPrimaryPressed
+                      ]}
+                      accessibilityRole="button"
+                    >
+                      <Text style={styles.chartTooltipPrimaryText}>View day</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => setTooltip(null)}
+                      style={({ pressed }) => [
+                        styles.chartTooltipClose,
+                        pressed && styles.chartTooltipClosePressed
+                      ]}
+                      accessibilityRole="button"
+                    >
+                      <Text style={styles.chartTooltipCloseText}>Close</Text>
+                    </Pressable>
+                  </View>
                 </View>
-              </View>
-            )}
+              )}
+            </View>
           </View>
-          <View style={[styles.chartXAxisLabels, { width: chartWidth }]}>
-            <Text style={styles.chartXAxisText}>{startDateLabel}</Text>
-            <Text style={styles.chartXAxisText}>{endDateLabel}</Text>
-          </View>
+        </ScrollView>
+        <View
+          style={[
+            styles.chartXAxisOverlay,
+            { width: contentWidth - yAxisSpace, left: yAxisSpace - 20 }
+          ]}
+        >
+          <Text style={styles.chartXAxisText}>{startDateLabel}</Text>
+          <Text style={styles.chartXAxisText}>{endDateLabel}</Text>
         </View>
-      </ScrollView>
-    </View>
+      </View>
+    </PinchGestureHandler>
   );
 };
 
@@ -1557,6 +1656,7 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [focusDayOnly, setFocusDayOnly] = useState(false);
+  const [chartModalBodyHeight, setChartModalBodyHeight] = useState<number | null>(null);
   const toggleTheme = useCallback(
     () => setTheme((prev) => (prev === "dark" ? "light" : "dark")),
     []
@@ -1646,6 +1746,16 @@ export default function App() {
         ? candlestickSeries.filter((c) => c.date === selectedDate)
         : candlestickSeries,
     [candlestickSeries, focusDayOnly, selectedDate]
+  );
+  const modalChartHeight = useMemo(
+    () =>
+      isLandscape
+        ? Math.max(
+            (chartModalBodyHeight ?? Math.max(screenWidth, screenHeight)) - 48,
+            250
+          )
+        : 260,
+    [chartModalBodyHeight, isLandscape, screenHeight, screenWidth]
   );
   const loadTodos = useCallback(
     async (day: string, options: { showSpinner?: boolean } = {}) => {
@@ -2175,7 +2285,8 @@ export default function App() {
   const closeModal = () => setDayModalVisible(false);
 
   return (
-    <SafeAreaView style={styles.container}>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaView style={styles.container}>
       <StatusBar style={theme === "dark" ? "light" : "dark"} />
       <Modal transparent animationType="fade" visible={authVisible}>
         <View style={styles.authModalBackdrop}>
@@ -2280,135 +2391,141 @@ export default function App() {
           </View>
         </View>
       </Modal>
-      <View style={styles.headerRow}>
-        <View style={styles.headerOverallCard}>
-          <View style={styles.headerIdentity}>
-            <Text style={styles.authStatusLabel}>
-              {currentUser ? "Username" : "Guest mode"}
-            </Text>
-            <Text style={styles.authStatusValue}>
-              {currentUser ? currentUser.username : "No account linked"}
-            </Text>
-          </View>
-          <View style={styles.headerScoreBlock}>
-            <Text style={styles.overallScoreLabel}>Score</Text>
-            <Text style={styles.overallScoreValue}>{overallScore.toFixed(2)}</Text>
-          </View>
-          <View style={styles.authStatusActions}>
-            <TouchableOpacity style={styles.themeToggle} onPress={toggleTheme}>
-              <Text style={styles.themeToggleText}>
-                {theme === "dark" ? "Light mode" : "Dark mode"}
+      <ScrollView
+        contentContainerStyle={styles.pageScrollContent}
+        showsVerticalScrollIndicator={false}
+        bounces={false}
+      >
+        <View style={styles.headerRow}>
+          <View style={styles.headerOverallCard}>
+            <View style={styles.headerIdentity}>
+              <Text style={styles.authStatusLabel}>
+                {currentUser ? "Username" : "Guest mode"}
               </Text>
-            </TouchableOpacity>
-            {currentUser ? (
-              <TouchableOpacity style={styles.authChipSecondary} onPress={handleLogout}>
-                <Text style={styles.authChipSecondaryText}>Log out</Text>
-              </TouchableOpacity>
-            ) : (
-              <TouchableOpacity
-                style={styles.authChipPrimary}
-                onPress={() => setAuthVisible(true)}
-              >
-                <Text style={styles.authChipPrimaryText}>Login/Register</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-        </View>
-      </View>
-      <View style={styles.chartSection}>
-        <View style={styles.chartHeaderRow}>
-          <Text style={styles.chartTitle}>Progress Chart</Text>
-          <View style={styles.chartHeaderActions}>
-            {candlestickSeries.length > 0 && (
-              <TouchableOpacity onPress={() => setChartModalVisible(true)}>
-                <Text style={styles.chartActionText}>Full screen</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-        </View>
-        {chartData.length === 0 ? (
-          <Text style={styles.chartEmpty}>
-            {focusDayOnly ? "No data for this day yet." : "No scored days yet."}
-          </Text>
-        ) : (
-          <CandlestickChart
-            series={chartData}
-            onSelectDay={handleSelectDate}
-            styles={styles}
-          />
-        )}
-      </View>
-
-      <View style={styles.calendarSection}>
-        <View style={styles.calendarHeader}>
-          <TouchableOpacity
-            onPress={() => handleMonthChange(-1)}
-            style={styles.calendarNav}
-          >
-            <Text style={styles.calendarNavText}>‹</Text>
-          </TouchableOpacity>
-          <Text style={styles.calendarMonthLabel}>
-            {formatMonthYear(visibleMonth)}
-          </Text>
-          <TouchableOpacity
-            onPress={() => handleMonthChange(1)}
-            style={styles.calendarNav}
-          >
-            <Text style={styles.calendarNavText}>›</Text>
-          </TouchableOpacity>
-        </View>
-        <View style={styles.calendarWeekdays}>
-          {WEEKDAY_LABELS.map((label) => (
-            <Text key={label} style={styles.calendarWeekdayLabel}>
-              {label}
-            </Text>
-          ))}
-        </View>
-        <View style={styles.calendarGrid}>
-          {calendarDays.map((day) => {
-            const isSelected = day.iso === selectedDate;
-            const performance = stats.dailyResults[day.iso];
-            const isImproved = performance !== undefined && performance.percent >= 0.5;
-            const needsWork = performance !== undefined && performance.percent < 0.5;
-            const calendarStatusStyle =
-              performance === undefined
-                ? null
-                : isImproved
-                ? styles.calendarDayImproved
-                : styles.calendarDayNeedsWork;
-            return (
-              <TouchableOpacity
-                key={day.iso}
-                style={[
-                  styles.calendarDay,
-                  calendarStatusStyle,
-                  !day.isCurrentMonth && styles.calendarDayFaded,
-                  isSelected && styles.calendarDaySelected
-                ]}
-                onPress={() => handleSelectDate(day.iso)}
-              >
-                <Text
-                  style={[
-                    styles.calendarDayText,
-                    !day.isCurrentMonth && styles.calendarDayTextFaded,
-                    isSelected && styles.calendarDayTextSelected,
-                    !isSelected && isImproved && styles.calendarDayTextImproved,
-                    !isSelected && needsWork && styles.calendarDayTextNeedsWork
-                  ]}
-                >
-                  {day.label}
+              <Text style={styles.authStatusValue}>
+                {currentUser ? currentUser.username : "No account linked"}
+              </Text>
+            </View>
+            <View style={styles.headerScoreBlock}>
+              <Text style={styles.overallScoreLabel}>Score</Text>
+              <Text style={styles.overallScoreValue}>{overallScore.toFixed(2)}</Text>
+            </View>
+            <View style={styles.authStatusActions}>
+              <TouchableOpacity style={styles.themeToggle} onPress={toggleTheme}>
+                <Text style={styles.themeToggleText}>
+                  {theme === "dark" ? "Light mode" : "Dark mode"}
                 </Text>
               </TouchableOpacity>
-            );
-          })}
+              {currentUser ? (
+                <TouchableOpacity style={styles.authChipSecondary} onPress={handleLogout}>
+                  <Text style={styles.authChipSecondaryText}>Log out</Text>
+                </TouchableOpacity>
+              ) : (
+                <TouchableOpacity
+                  style={styles.authChipPrimary}
+                  onPress={() => setAuthVisible(true)}
+                >
+                  <Text style={styles.authChipPrimaryText}>Login/Register</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          </View>
         </View>
-        <TouchableOpacity style={styles.todayButton} onPress={handleJumpToToday}>
-          <Text style={styles.todayButtonText}>Jump to today</Text>
-        </TouchableOpacity>
-        <Text style={styles.calendarHint}>
-          Tap a day to open its tasks in a full-screen view.
-        </Text>
-      </View>
+        <View style={styles.chartSection}>
+          <View style={styles.chartHeaderRow}>
+            <Text style={styles.chartTitle}>Progress Chart</Text>
+            <View style={styles.chartHeaderActions}>
+              {candlestickSeries.length > 0 && (
+                <TouchableOpacity onPress={() => setChartModalVisible(true)}>
+                  <Text style={styles.chartActionText}>Full screen</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          </View>
+          {chartData.length === 0 ? (
+            <Text style={styles.chartEmpty}>
+              {focusDayOnly ? "No data for this day yet." : "No scored days yet."}
+            </Text>
+          ) : (
+            <CandlestickChart
+              series={chartData}
+              onSelectDay={handleSelectDate}
+              styles={styles}
+            />
+          )}
+        </View>
+
+        <View style={styles.calendarSection}>
+          <View style={styles.calendarHeader}>
+            <TouchableOpacity
+              onPress={() => handleMonthChange(-1)}
+              style={styles.calendarNav}
+            >
+              <Text style={styles.calendarNavText}>‹</Text>
+            </TouchableOpacity>
+            <Text style={styles.calendarMonthLabel}>
+              {formatMonthYear(visibleMonth)}
+            </Text>
+            <TouchableOpacity
+              onPress={() => handleMonthChange(1)}
+              style={styles.calendarNav}
+            >
+              <Text style={styles.calendarNavText}>›</Text>
+            </TouchableOpacity>
+          </View>
+          <View style={styles.calendarWeekdays}>
+            {WEEKDAY_LABELS.map((label) => (
+              <Text key={label} style={styles.calendarWeekdayLabel}>
+                {label}
+              </Text>
+            ))}
+          </View>
+          <View style={styles.calendarGrid}>
+            {calendarDays.map((day) => {
+              const isSelected = day.iso === selectedDate;
+              const performance = stats.dailyResults[day.iso];
+              const isImproved = performance !== undefined && performance.percent >= 0.5;
+              const needsWork = performance !== undefined && performance.percent < 0.5;
+              const calendarStatusStyle =
+                performance === undefined
+                  ? null
+                  : isImproved
+                  ? styles.calendarDayImproved
+                  : styles.calendarDayNeedsWork;
+              return (
+                <TouchableOpacity
+                  key={day.iso}
+                  style={[
+                    styles.calendarDay,
+                    calendarStatusStyle,
+                    !day.isCurrentMonth && styles.calendarDayFaded,
+                    isSelected && styles.calendarDaySelected
+                  ]}
+                  onPress={() => handleSelectDate(day.iso)}
+                >
+                  <Text
+                    style={[
+                      styles.calendarDayText,
+                      !day.isCurrentMonth && styles.calendarDayTextFaded,
+                      isSelected && styles.calendarDayTextSelected,
+                      !isSelected && isImproved && styles.calendarDayTextImproved,
+                      !isSelected && needsWork && styles.calendarDayTextNeedsWork
+                    ]}
+                  >
+                    {day.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+          <TouchableOpacity style={styles.todayButton} onPress={handleJumpToToday}>
+            <Text style={styles.todayButtonText}>Jump to today</Text>
+          </TouchableOpacity>
+          <Text style={styles.calendarHint}>
+            Tap a day to open its tasks in a full-screen view.
+          </Text>
+        </View>
+      </ScrollView>
 
       <Modal
         animationType="slide"
@@ -2439,25 +2556,48 @@ export default function App() {
         visible={chartModalVisible}
         onRequestClose={() => setChartModalVisible(false)}
       >
-        <SafeAreaView style={styles.chartModalContainer}>
-          <View style={styles.chartModalHeader}>
-            <Text style={styles.modalTitle}>Progress Chart</Text>
-            <TouchableOpacity
-              style={styles.closeButton}
-              onPress={() => setChartModalVisible(false)}
-              accessibilityRole="button"
+        <GestureHandlerRootView style={{ flex: 1 }}>
+          <SafeAreaView
+            style={[
+              styles.chartModalContainer,
+              isLandscape && styles.chartModalContainerFull
+            ]}
+          >
+            <View
+              style={[
+                styles.chartModalHeader,
+                isLandscape && styles.chartModalHeaderFull
+              ]}
             >
-              <Text style={styles.closeButtonText}>Close</Text>
-            </TouchableOpacity>
-          </View>
-          <CandlestickChart
-            series={chartData}
-            height={isLandscape ? Math.max(screenHeight - 120, 220) : 260}
-            onSelectDay={handleSelectDate}
-            styles={styles}
-          />
-        </SafeAreaView>
+              <Text style={styles.modalTitle}>Progress Chart</Text>
+              <TouchableOpacity
+                style={styles.closeButton}
+                onPress={() => setChartModalVisible(false)}
+                accessibilityRole="button"
+              >
+                <Text style={styles.closeButtonText}>Close</Text>
+              </TouchableOpacity>
+            </View>
+            <View
+              style={[
+                styles.chartModalBody,
+                isLandscape && styles.chartModalBodyFull
+              ]}
+              onLayout={(event) =>
+                setChartModalBodyHeight(event.nativeEvent.layout.height)
+              }
+            >
+              <CandlestickChart
+                series={chartData}
+                height={modalChartHeight}
+                onSelectDay={handleSelectDate}
+                styles={styles}
+              />
+            </View>
+          </SafeAreaView>
+        </GestureHandlerRootView>
       </Modal>
     </SafeAreaView>
+    </GestureHandlerRootView>
   );
 }

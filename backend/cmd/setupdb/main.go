@@ -35,17 +35,21 @@ func main() {
 func setupDatabase(targetDSN string) error {
 	adminDSN, dbName, err := buildAdminDSN(targetDSN)
 	if err != nil {
-		return err
-	}
-
-	adminDB, err := sql.Open("postgres", adminDSN)
-	if err != nil {
-		return fmt.Errorf("connect to admin database: %w", err)
-	}
-	defer adminDB.Close()
-
-	if err := createDatabaseIfNeeded(adminDB, dbName); err != nil {
-		return err
+		log.Printf("setup: could not build admin DSN (%v); skipping create-database step", err)
+	} else {
+		adminDB, err := sql.Open("postgres", adminDSN)
+		if err != nil {
+			log.Printf("setup: admin connection failed (%v); skipping create-database step", err)
+		} else {
+			defer adminDB.Close()
+			if err := createDatabaseIfNeeded(adminDB, dbName); err != nil {
+				if isPermissionError(err) {
+					log.Printf("setup: insufficient privileges to create database (continuing): %v", err)
+				} else {
+					return err
+				}
+			}
+		}
 	}
 
 	targetDB, err := sql.Open("postgres", targetDSN)
@@ -88,4 +92,14 @@ func createDatabaseIfNeeded(db *sql.DB, name string) error {
 		return fmt.Errorf("create database %q: %w", name, err)
 	}
 	return nil
+}
+
+func isPermissionError(err error) bool {
+	var pqErr *pq.Error
+	if errors.As(err, &pqErr) {
+		if pqErr.Code == "42501" || pqErr.Code.Class() == "28" {
+			return true
+		}
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "permission")
 }

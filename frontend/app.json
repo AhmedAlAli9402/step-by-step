@@ -4,7 +4,7 @@
     "slug": "todo-mobile",
     "version": "1.0.0",
     "scheme": "todomobile",
-    "orientation": "portrait",
+    "orientation": "default",
     "userInterfaceStyle": "automatic",
     "assetBundlePatterns": [
       "**/*"
