@@ -81,7 +81,8 @@ export async function fetchTodos(date: string): Promise<Todo[]> {
   const response = await fetch(`${API_URL}/todos${query}`, {
     headers: withAuth()
   });
-  return parseJSON<Todo[]>(response);
+  const data = await parseJSON<Todo[] | null>(response);
+  return Array.isArray(data) ? data : [];
 }
 
 export async function createTodo(
