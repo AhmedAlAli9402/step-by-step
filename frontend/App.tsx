@@ -1,6 +1,6 @@
 console.log(">>> App loaded");
 import { StatusBar } from "expo-status-bar";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -102,6 +102,14 @@ const formatDisplayDate = (isoDate: string) => {
 const formatMonthYear = (date: Date) =>
   date.toLocaleDateString(undefined, { month: "long", year: "numeric" });
 
+const splitDateRangeLabel = (label: string) => {
+  const parts = label.split(" to ");
+  if (parts.length === 2) {
+    return { start: parts[0], end: parts[1] };
+  }
+  return { start: label, end: label };
+};
+
 const generateWeeklyGroup = () =>
   `grp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 
@@ -183,6 +191,8 @@ type CandlePoint = {
   dayScore?: number;
   dayMax?: number;
 };
+
+type ChartViewMode = "daily" | "weekly";
 
 type ThemeName = "dark" | "light";
 
@@ -373,11 +383,13 @@ const createStyles = (theme: ThemeColors) =>
     calendarDay: {
       flexBasis: "14.2857%",
       maxWidth: "14.2857%",
-      aspectRatio: 1,
-      borderRadius: 8,
-      marginBottom: 6,
+      minHeight: 68,
+      borderRadius: 10,
+      marginBottom: 8,
       alignItems: "center",
       justifyContent: "center",
+      gap: 4,
+      paddingVertical: 6,
       borderWidth: 1,
       borderColor: theme.border
     },
@@ -397,8 +409,14 @@ const createStyles = (theme: ThemeColors) =>
       opacity: 0.5
     },
     calendarDayText: {
+      fontSize: 16,
       fontWeight: "600",
       color: theme.heading
+    },
+    calendarDayScoreText: {
+      fontSize: 11,
+      fontWeight: "700",
+      color: theme.textMuted
     },
     calendarDayTextSelected: {
       color: "#fff"
@@ -410,6 +428,15 @@ const createStyles = (theme: ThemeColors) =>
       color: theme.successText
     },
     calendarDayTextNeedsWork: {
+      color: theme.dangerText
+    },
+    calendarDayScoreSelected: {
+      color: "#fff"
+    },
+    calendarDayScoreImproved: {
+      color: theme.successText
+    },
+    calendarDayScoreNeedsWork: {
       color: theme.dangerText
     },
     todayButton: {
@@ -580,6 +607,10 @@ const createStyles = (theme: ThemeColors) =>
       width: 12,
       position: "relative"
     },
+    candleTouchArea: {
+      width: "100%",
+      height: "100%"
+    },
     candleWick: {
       position: "absolute",
       width: 2,
@@ -626,10 +657,17 @@ const createStyles = (theme: ThemeColors) =>
       borderWidth: 1,
       borderColor: "#bfdbfe"
     },
+    chartToggleButtonActive: {
+      backgroundColor: theme.primary,
+      borderColor: theme.primary
+    },
     chartToggleText: {
       color: "#0f172a",
       fontWeight: "600",
       fontSize: 12
+    },
+    chartToggleTextActive: {
+      color: "#fff"
     },
     chartTooltip: {
       position: "absolute",
@@ -1197,7 +1235,13 @@ const CandlestickChart: React.FC<{
 }> = ({ series, height, onSelectDay, styles }) => {
   const { width: screenWidth } = useWindowDimensions();
   const [scale, setScale] = useState(1);
+  const pinchScaleStartRef = useRef(1);
+  const [isPinching, setIsPinching] = useState(false);
   const [scrollOffset, setScrollOffset] = useState(0);
+  const scrollViewRef = useRef<ScrollView | null>(null);
+  const initialScrollAppliedRef = useRef(false);
+  const [scrollViewportWidth, setScrollViewportWidth] = useState(0);
+  const [scrollContentWidth, setScrollContentWidth] = useState(0);
   const chartHeight = height ?? 180;
   const verticalPadding = 8;
   const innerHeight = Math.max(chartHeight - verticalPadding * 2, 1);
@@ -1208,13 +1252,22 @@ const CandlestickChart: React.FC<{
   } | null>(null);
   const contentWidth = Math.max(screenWidth - 40, 260); // use more of the row
   const yAxisSpace = 52; // y-axis width + margin tweak
+  const chartViewportWidth = Math.max(contentWidth - yAxisSpace, 220);
+  const minInitialSlotWidth = 1.6;
+  const requiredWidthForWholeChart =
+    Math.max(series.length, 1) * minInitialSlotWidth;
+  const canFitWholeChartAtDefault =
+    requiredWidthForWholeChart <= chartViewportWidth;
+  const baseWidth = canFitWholeChartAtDefault
+    ? chartViewportWidth
+    : Math.max(chartViewportWidth, requiredWidthForWholeChart);
   // Base chart width fits the available space so all candles are visible initially; pinch-to-zoom can expand.
-  const chartWidth = Math.max(contentWidth - yAxisSpace, 220) * scale;
-  const slotWidth = Math.max(chartWidth / Math.max(series.length, 1), 3.5);
+  const chartWidth = baseWidth * scale;
+  const slotWidth = Math.max(chartWidth / Math.max(series.length, 1), 0.8);
   const visibleStart = Math.max(0, Math.floor(scrollOffset / Math.max(slotWidth, 0.0001)));
   const approxVisible = Math.max(
     1,
-    Math.ceil((contentWidth - yAxisSpace) / Math.max(slotWidth, 0.0001))
+    Math.ceil(chartViewportWidth / Math.max(slotWidth, 0.0001))
   );
   const visibleEnd = Math.min(series.length - 1, visibleStart + approxVisible);
   const visibleSeries =
@@ -1230,12 +1283,14 @@ const CandlestickChart: React.FC<{
   const displayMin = minVal - padding;
   const displayMax = maxVal + padding;
   const range = Math.max(displayMax - displayMin, 0.0001);
-  const slotFillRatio = screenWidth > 600 ? 0.93 : 0.98; // slightly smaller on larger screens, almost full otherwise
+  const slotFillRatio = screenWidth > 600 ? 0.9 : 0.94;
+  const maxBodyWidth = Math.max(slotWidth - 0.35, 0.7);
   const candleWidth = Math.max(
-    Math.min(slotWidth * slotFillRatio, slotWidth - 1),
-    3
+    Math.min(slotWidth * slotFillRatio, maxBodyWidth),
+    0.7
   );
-  const wickLeft = (candleWidth - 2) / 2;
+  const wickWidth = candleWidth < 1.4 ? 1 : 2;
+  const wickLeft = (candleWidth - wickWidth) / 2;
   const candleRadius = Math.min(6, candleWidth / 2);
 
   const tickCount = 5;
@@ -1257,29 +1312,115 @@ const CandlestickChart: React.FC<{
     Math.max(visibleEnd, clampedVisibleStart),
     Math.max(series.length - 1, 0)
   );
-  const startDateLabel = series[clampedVisibleStart]?.date ?? series[0]?.date;
-  const endDateLabel =
-    series[clampedVisibleEnd]?.date ?? series[series.length - 1]?.date;
+  const visibleStartLabel =
+    series[clampedVisibleStart]?.date ?? series[0]?.date ?? "";
+  const visibleEndLabel =
+    series[clampedVisibleEnd]?.date ??
+    series[series.length - 1]?.date ??
+    visibleStartLabel;
+  const startDateLabel = splitDateRangeLabel(visibleStartLabel).start;
+  const endDateLabel = splitDateRangeLabel(visibleEndLabel).end;
+  const minScale = 0.5;
+  const maxScale = 3;
+  const clampScale = useCallback(
+    (value: number) => Math.min(Math.max(value, minScale), maxScale),
+    []
+  );
+  const normalizePinchScale = useCallback(
+    (value: number) => Math.pow(Math.max(value, 0.01), 0.9),
+    []
+  );
 
   const handlePinchEvent = useCallback(
     (event: { nativeEvent: { scale: number } }) => {
-      const nextScale = Math.min(Math.max(event.nativeEvent.scale, 0.5), 3);
+      if (!isPinching) {
+        return;
+      }
+      const adjustedGestureScale = normalizePinchScale(event.nativeEvent.scale);
+      const nextScale = clampScale(
+        pinchScaleStartRef.current * adjustedGestureScale
+      );
       setScale(nextScale);
     },
-    []
+    [clampScale, isPinching, normalizePinchScale]
   );
 
   const handlePinchStateChange = useCallback(
     (event: { nativeEvent: { scale: number; state: GestureState } }) => {
-      if (
-        event.nativeEvent.state === GestureState.END ||
-        event.nativeEvent.state === GestureState.ACTIVE
-      ) {
-        const nextScale = Math.min(Math.max(event.nativeEvent.scale, 0.5), 3);
+      const { scale: gestureScale, state } = event.nativeEvent;
+      const adjustedGestureScale = normalizePinchScale(gestureScale);
+
+      if (state === GestureState.BEGAN) {
+        pinchScaleStartRef.current = scale;
+        setIsPinching(true);
+        return;
+      }
+
+      if (state === GestureState.ACTIVE) {
+        const nextScale = clampScale(
+          pinchScaleStartRef.current * adjustedGestureScale
+        );
         setScale(nextScale);
+        return;
+      }
+
+      if (
+        state === GestureState.END ||
+        state === GestureState.CANCELLED ||
+        state === GestureState.FAILED
+      ) {
+        const nextScale = clampScale(
+          pinchScaleStartRef.current * adjustedGestureScale
+        );
+        setScale(nextScale);
+        pinchScaleStartRef.current = nextScale;
+        setIsPinching(false);
       }
     },
+    [clampScale, normalizePinchScale, scale]
+  );
+
+  useEffect(() => {
+    initialScrollAppliedRef.current = false;
+    setScrollOffset(0);
+  }, [series.length, screenWidth]);
+
+  useEffect(() => {
+    if (
+      initialScrollAppliedRef.current ||
+      scrollViewportWidth <= 0 ||
+      scrollContentWidth <= 0
+    ) {
+      return;
+    }
+    const targetOffset = canFitWholeChartAtDefault
+      ? 0
+      : Math.max(0, scrollContentWidth - scrollViewportWidth);
+    requestAnimationFrame(() => {
+      scrollViewRef.current?.scrollTo({ x: targetOffset, animated: false });
+      setScrollOffset(targetOffset);
+      initialScrollAppliedRef.current = true;
+    });
+  }, [canFitWholeChartAtDefault, scrollContentWidth, scrollViewportWidth]);
+
+  const showTooltip = useCallback(
+    (candle: CandlePoint, centerX: number, highY: number, lowY: number) => {
+      setTooltip({
+        point: candle,
+        left: centerX,
+        top: Math.max(4, Math.min(highY, lowY) - 16)
+      });
+    },
     []
+  );
+  const handleCandlePress = useCallback(
+    (candle: CandlePoint, centerX: number, highY: number, lowY: number) => {
+      if (isPinching) {
+        return;
+      }
+      showTooltip(candle, centerX, highY, lowY);
+    },
+    [isPinching, showTooltip]
   );
 
   return (
@@ -1314,9 +1455,13 @@ const CandlestickChart: React.FC<{
           })}
         </View>
         <ScrollView
+          ref={scrollViewRef}
           horizontal
+          scrollEnabled={!isPinching}
           showsHorizontalScrollIndicator={false}
           onScroll={(event) => setScrollOffset(event.nativeEvent.contentOffset.x)}
+          onLayout={(event) => setScrollViewportWidth(event.nativeEvent.layout.width)}
+          onContentSizeChange={(width) => setScrollContentWidth(width)}
           scrollEventThrottle={16}
           contentContainerStyle={styles.chartScrollContent}
         >
@@ -1363,21 +1508,23 @@ const CandlestickChart: React.FC<{
                     ]}
                   >
                   <TouchableOpacity
+                    style={styles.candleTouchArea}
                     activeOpacity={0.9}
+                    hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                    onPressIn={() =>
+                      handleCandlePress(candle, centerX, highY, lowY)
+                    }
                     onPress={() =>
-                      setTooltip({
-                        point: candle,
-                          left: centerX,
-                          top: Math.max(4, Math.min(highY, lowY) - 16)
-                        })
-                      }
-                    >
+                      handleCandlePress(candle, centerX, highY, lowY)
+                    }
+                  >
                       <View
                         style={[
                           styles.candleWick,
                           {
                             top: highY,
                             height: wickHeight,
+                            width: wickWidth,
                             backgroundColor: color,
                             left: wickLeft
                           }
@@ -1422,7 +1569,7 @@ const CandlestickChart: React.FC<{
                   <Text style={styles.chartTooltipTitle}>{tooltip.point.date}</Text>
                   {tooltip.point.hasData && tooltip.point.dayMax !== undefined ? (
                     <Text style={styles.chartTooltipText}>
-                      Day score: {tooltip.point.dayScore ?? 0}/{tooltip.point.dayMax}
+                      Score: {tooltip.point.dayScore ?? 0}/{tooltip.point.dayMax}
                     </Text>
                   ) : (
                     <Text style={styles.chartTooltipText}>No score recorded</Text>
@@ -1434,21 +1581,21 @@ const CandlestickChart: React.FC<{
                     {(tooltip.point.close - tooltip.point.open).toFixed(2)})
                   </Text>
                   <View style={styles.chartTooltipActions}>
-                    <Pressable
-                      onPress={() => {
-                        setTooltip(null);
-                        if (onSelectDay) {
+                    {onSelectDay && (
+                      <Pressable
+                        onPress={() => {
+                          setTooltip(null);
                           onSelectDay(tooltip.point.date);
-                        }
-                      }}
-                      style={({ pressed }) => [
-                        styles.chartTooltipPrimary,
-                        pressed && styles.chartTooltipPrimaryPressed
-                      ]}
-                      accessibilityRole="button"
-                    >
-                      <Text style={styles.chartTooltipPrimaryText}>View day</Text>
-                    </Pressable>
+                        }}
+                        style={({ pressed }) => [
+                          styles.chartTooltipPrimary,
+                          pressed && styles.chartTooltipPrimaryPressed
+                        ]}
+                        accessibilityRole="button"
+                      >
+                        <Text style={styles.chartTooltipPrimaryText}>View day</Text>
+                      </Pressable>
+                    )}
                     <Pressable
                       onPress={() => setTooltip(null)}
                       style={({ pressed }) => [
@@ -1468,7 +1615,7 @@ const CandlestickChart: React.FC<{
         <View
           style={[
             styles.chartXAxisOverlay,
-            { width: contentWidth - yAxisSpace, left: yAxisSpace - 20 }
+            { width: chartViewportWidth, left: yAxisSpace - 20 }
           ]}
         >
           <Text style={styles.chartXAxisText}>{startDateLabel}</Text>
@@ -1656,6 +1803,7 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [focusDayOnly, setFocusDayOnly] = useState(false);
+  const [chartViewMode, setChartViewMode] = useState<ChartViewMode>("daily");
   const [chartModalBodyHeight, setChartModalBodyHeight] = useState<number | null>(null);
   const toggleTheme = useCallback(
     () => setTheme((prev) => (prev === "dark" ? "light" : "dark")),
@@ -1740,13 +1888,84 @@ export default function App() {
   const overallScoreForSelected =
     candlestickSeries.find((c) => c.date === selectedDate)?.close ??
     overallScore;
-  const chartData = useMemo(
+  const dailyChartData = useMemo(
     () =>
       focusDayOnly
         ? candlestickSeries.filter((c) => c.date === selectedDate)
         : candlestickSeries,
     [candlestickSeries, focusDayOnly, selectedDate]
   );
+  const weeklyChartData = useMemo(() => {
+    if (dailyChartData.length === 0) {
+      return [];
+    }
+
+    type WeeklyBucket = {
+      open: number;
+      close: number;
+      high: number;
+      low: number;
+      hasData: boolean;
+      isToday: boolean;
+      firstDate: string;
+      lastDate: string;
+      totalScore: number;
+      totalMax: number;
+    };
+
+    const buckets = new Map<string, WeeklyBucket>();
+    const orderedWeekKeys: string[] = [];
+
+    dailyChartData.forEach((point) => {
+      const weekStartIso = formatDate(startOfWeek(parseISODate(point.date)));
+      const existing = buckets.get(weekStartIso);
+      if (!existing) {
+        buckets.set(weekStartIso, {
+          open: point.open,
+          close: point.close,
+          high: point.high,
+          low: point.low,
+          hasData: point.hasData,
+          isToday: point.isToday,
+          firstDate: point.date,
+          lastDate: point.date,
+          totalScore: point.dayScore ?? 0,
+          totalMax: point.dayMax ?? 0
+        });
+        orderedWeekKeys.push(weekStartIso);
+        return;
+      }
+
+      existing.close = point.close;
+      existing.high = Math.max(existing.high, point.high);
+      existing.low = Math.min(existing.low, point.low);
+      existing.hasData = existing.hasData || point.hasData;
+      existing.isToday = existing.isToday || point.isToday;
+      existing.lastDate = point.date;
+      existing.totalScore += point.dayScore ?? 0;
+      existing.totalMax += point.dayMax ?? 0;
+    });
+
+    return orderedWeekKeys.map((weekKey) => {
+      const bucket = buckets.get(weekKey)!;
+      const rangeLabel =
+        bucket.firstDate === bucket.lastDate
+          ? bucket.firstDate
+          : `${bucket.firstDate} to ${bucket.lastDate}`;
+      return {
+        date: rangeLabel,
+        open: bucket.open,
+        close: bucket.close,
+        high: bucket.high,
+        low: bucket.low,
+        hasData: bucket.hasData,
+        isToday: bucket.isToday,
+        dayScore: bucket.totalMax > 0 ? bucket.totalScore : undefined,
+        dayMax: bucket.totalMax > 0 ? bucket.totalMax : undefined
+      };
+    });
+  }, [dailyChartData]);
+  const chartData = chartViewMode === "weekly" ? weeklyChartData : dailyChartData;
   const modalChartHeight = useMemo(
     () =>
       isLandscape
@@ -1766,9 +1985,6 @@ export default function App() {
         setError(null);
         const data = await fetchTodos(day);
         const safeList: Todo[] = Array.isArray(data) ? data : [];
-        if (!Array.isArray(data)) {
-          console.warn("Expected an array of todos but received:", data);
-        }
         setTodos(safeList);
         setCurrentDataDate(day);
         setScoreDrafts((prev) => {
@@ -2435,6 +2651,38 @@ export default function App() {
           <View style={styles.chartHeaderRow}>
             <Text style={styles.chartTitle}>Progress Chart</Text>
             <View style={styles.chartHeaderActions}>
+              <TouchableOpacity
+                onPress={() => setChartViewMode("daily")}
+                style={[
+                  styles.chartToggleButton,
+                  chartViewMode === "daily" && styles.chartToggleButtonActive
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.chartToggleText,
+                    chartViewMode === "daily" && styles.chartToggleTextActive
+                  ]}
+                >
+                  Daily
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setChartViewMode("weekly")}
+                style={[
+                  styles.chartToggleButton,
+                  chartViewMode === "weekly" && styles.chartToggleButtonActive
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.chartToggleText,
+                    chartViewMode === "weekly" && styles.chartToggleTextActive
+                  ]}
+                >
+                  Weekly
+                </Text>
+              </TouchableOpacity>
               {candlestickSeries.length > 0 && (
                 <TouchableOpacity onPress={() => setChartModalVisible(true)}>
                   <Text style={styles.chartActionText}>Full screen</Text>
@@ -2444,12 +2692,18 @@ export default function App() {
           </View>
           {chartData.length === 0 ? (
             <Text style={styles.chartEmpty}>
-              {focusDayOnly ? "No data for this day yet." : "No scored days yet."}
+              {focusDayOnly
+                ? chartViewMode === "weekly"
+                  ? "No data for this week yet."
+                  : "No data for this day yet."
+                : chartViewMode === "weekly"
+                ? "No scored weeks yet."
+                : "No scored days yet."}
             </Text>
           ) : (
             <CandlestickChart
               series={chartData}
-              onSelectDay={handleSelectDate}
+              onSelectDay={chartViewMode === "daily" ? handleSelectDate : undefined}
               styles={styles}
             />
           )}
@@ -2484,6 +2738,10 @@ export default function App() {
             {calendarDays.map((day) => {
               const isSelected = day.iso === selectedDate;
               const performance = stats.dailyResults[day.iso];
+              const dayPercentLabel =
+                performance !== undefined
+                  ? `${Math.round(performance.percent * 100)}%`
+                  : "--";
               const isImproved = performance !== undefined && performance.percent >= 0.5;
               const needsWork = performance !== undefined && performance.percent < 0.5;
               const calendarStatusStyle =
@@ -2513,6 +2771,16 @@ export default function App() {
                     ]}
                   >
                     {day.label}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.calendarDayScoreText,
+                      isSelected && styles.calendarDayScoreSelected,
+                      !isSelected && isImproved && styles.calendarDayScoreImproved,
+                      !isSelected && needsWork && styles.calendarDayScoreNeedsWork
+                    ]}
+                  >
+                    {dayPercentLabel}
                   </Text>
                 </TouchableOpacity>
               );
@@ -2590,7 +2858,7 @@ export default function App() {
               <CandlestickChart
                 series={chartData}
                 height={modalChartHeight}
-                onSelectDay={handleSelectDate}
+                onSelectDay={chartViewMode === "daily" ? handleSelectDate : undefined}
                 styles={styles}
               />
             </View>
