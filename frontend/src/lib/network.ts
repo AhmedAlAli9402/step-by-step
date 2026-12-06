@@ -1,8 +1,8 @@
 import { API_URL, ApiError } from "../api";
 
-// The API runs on a host that sleeps when idle and takes up to about a minute to wake.
+// The API runs on a host that sleeps when idle; waking it has been measured at 75–90+ seconds.
 
-export const WAKING_MESSAGE = "Waking up the server… this can take up to a minute.";
+export const WAKING_MESSAGE = "Waking up the server… this can take a minute or two.";
 export const UNREACHABLE_MESSAGE =
   "Couldn't reach the server. It may still be starting up — try again in a minute.";
 
@@ -30,7 +30,8 @@ const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(r
 /** Runs `fn`, retrying while the server is unavailable. Real API errors are thrown at once. */
 export async function withWakeRetry<T>(
   fn: () => Promise<T>,
-  { attempts = 8, delayMs = 8000, onWaiting, sleep = defaultSleep }: RetryOptions = {}
+  // ~3 minutes of retries: comfortably longer than a cold start.
+  { attempts = 30, delayMs = 6000, onWaiting, sleep = defaultSleep }: RetryOptions = {}
 ): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
