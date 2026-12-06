@@ -36,7 +36,7 @@ type Props = {
 export function ProgressScreen({ overallScore, series, onOpenDay, onOpenProfile }: Props) {
   const { colors } = useTheme();
   const { width, height } = useWindowDimensions();
-  const [range, setRange] = useState<RangeKey>("2W");
+  const [range, setRange] = useState<RangeKey>("All");
   const [mode, setMode] = useState<Mode>("Daily");
   const [expanded, setExpanded] = useState(false);
   const period = mode.toLowerCase() as Period;
