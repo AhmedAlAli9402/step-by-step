@@ -1,5 +1,6 @@
 import {
   clampScoreValue,
+  dayShade,
   getBaseTarget,
   getScoreStatusMessage,
   isGoalMet,
@@ -55,5 +56,20 @@ describe("scoring", () => {
     expect(sliderRatioToValue(1.4, 10, 6)).toBe(10);
     expect(sliderRatioToValue(-1, 10, 6)).toBe(0);
     expect(sliderRatioToValue(0.5, 0, 0)).toBe(0);
+  });
+});
+
+describe("dayShade", () => {
+  it("is green from 50% up and red below, stronger the further from 50%", () => {
+    expect(dayShade(1)).toEqual({ tone: "up", intensity: 1 });
+    expect(dayShade(0.75)).toEqual({ tone: "up", intensity: 0.5 });
+    expect(dayShade(0.5)).toEqual({ tone: "up", intensity: 0 });
+    expect(dayShade(0.25)).toEqual({ tone: "down", intensity: 0.5 });
+    expect(dayShade(0)).toEqual({ tone: "down", intensity: 1 });
+  });
+
+  it("clamps out-of-range percentages", () => {
+    expect(dayShade(1.3)).toEqual({ tone: "up", intensity: 1 });
+    expect(dayShade(-0.2)).toEqual({ tone: "down", intensity: 1 });
   });
 });

@@ -76,3 +76,14 @@ export const valueToSliderRatio = (value: number, max: number, baseTarget: numbe
   const bonusRange = safeMax - base;
   return baseVisual + (bonusRange === 0 ? 0 : (v - base) / bonusRange) * bonusVisual;
 };
+
+export type DayShade = { tone: "up" | "down"; intensity: number };
+
+/**
+ * Colour for a finished day: green from 50% up, red below. `intensity` (0–1) grows with the
+ * distance from the 50% line, so 100% is the strongest green and 0% the strongest red.
+ */
+export const dayShade = (percent: number): DayShade => {
+  const p = Math.max(0, Math.min(1, percent));
+  return { tone: p >= 0.5 ? "up" : "down", intensity: Math.min(1, Math.abs(p - 0.5) * 2) };
+};
