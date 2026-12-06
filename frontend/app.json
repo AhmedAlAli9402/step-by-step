@@ -4,7 +4,7 @@
     "slug": "todo-mobile",
     "version": "1.0.0",
     "scheme": "todomobile",
-    "orientation": "portrait",
+    "orientation": "default",
     "userInterfaceStyle": "automatic",
     "assetBundlePatterns": [
       "**/*"
@@ -23,10 +23,15 @@
       "bundler": "metro",
       "output": "single"
     },
+    "plugins": [
+      "expo-font",
+      "expo-status-bar"
+    ],
     "extra": {
       "eas": {
-        "projectId": "local"
+        "projectId": "4afadd99-e3b3-49d9-89ca-6db223f0bd44"
       }
-    }
+    },
+    "owner": "ahmedalali"
   }
 }

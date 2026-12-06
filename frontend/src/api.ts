@@ -45,7 +45,9 @@ const env =
 const rawApiUrl =
   env.EXPO_PUBLIC_API_URL && env.EXPO_PUBLIC_API_URL.trim().length > 0
     ? env.EXPO_PUBLIC_API_URL.trim()
-    : "http://localhost:8080";
+    : __DEV__
+    ? "http://localhost:8080"
+    : "https://step-by-step-4pic.onrender.com";
 export const API_URL = rawApiUrl.replace(/\/$/, "");
 
 let currentUserId: number | null = null;
@@ -54,13 +56,25 @@ export const setAuthUser = (userId: number | null) => {
   currentUserId = userId;
 };
 
+/** An error response from the API; `status` is the HTTP status code. */
+export class ApiError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
 async function parseJSON<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const errorBody = await response
       .json()
       .catch(() => ({ error: "Request failed" }));
-    throw new Error(
-      typeof errorBody.error === "string" ? errorBody.error : "Request failed"
+    throw new ApiError(
+      typeof errorBody.error === "string" ? errorBody.error : "Request failed",
+      response.status
     );
   }
   return response.json() as Promise<T>;
@@ -79,7 +93,8 @@ export async function fetchTodos(date: string): Promise<Todo[]> {
   const response = await fetch(`${API_URL}/todos${query}`, {
     headers: withAuth()
   });
-  return parseJSON<Todo[]>(response);
+  const data = await parseJSON<Todo[] | null>(response);
+  return Array.isArray(data) ? data : [];
 }
 
 export async function createTodo(

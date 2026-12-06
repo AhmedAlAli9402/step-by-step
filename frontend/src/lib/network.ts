@@ -1,0 +1,55 @@
+import { API_URL, ApiError } from "../api";
+
+// The API runs on a host that sleeps when idle; waking it has been measured at 75–90+ seconds.
+
+export const WAKING_MESSAGE = "Waking up the server… this can take a minute or two.";
+export const UNREACHABLE_MESSAGE =
+  "Couldn't reach the server. It may still be starting up — try again in a minute.";
+
+/** Gateway errors the host returns while the server is starting. */
+const WAKING_STATUSES = [502, 503, 504];
+
+/**
+ * True when the request never got a real answer: fetch itself failed (shown in browsers as
+ * "NetworkError…" / "Failed to fetch"), or the host answered with a gateway error.
+ */
+export const isServerUnavailable = (err: unknown) =>
+  err instanceof TypeError ||
+  (err instanceof ApiError && WAKING_STATUSES.includes(err.status));
+
+type RetryOptions = {
+  attempts?: number;
+  delayMs?: number;
+  /** Called before each retry, e.g. to tell the user the server is waking up. */
+  onWaiting?: () => void;
+  sleep?: (ms: number) => Promise<void>;
+};
+
+const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Runs `fn`, retrying while the server is unavailable. Real API errors are thrown at once. */
+export async function withWakeRetry<T>(
+  fn: () => Promise<T>,
+  // ~3 minutes of retries: comfortably longer than a cold start.
+  { attempts = 30, delayMs = 6000, onWaiting, sleep = defaultSleep }: RetryOptions = {}
+): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (!isServerUnavailable(err) || attempt >= attempts) {
+        throw err;
+      }
+      onWaiting?.();
+      await sleep(delayMs);
+    }
+  }
+}
+
+/** Fire-and-forget request to a read-only endpoint so a sleeping server starts waking up. */
+export function wakeServer(fetchImpl: typeof fetch = fetch): Promise<void> {
+  return fetchImpl(`${API_URL}/stats`).then(
+    () => undefined,
+    () => undefined
+  );
+}
