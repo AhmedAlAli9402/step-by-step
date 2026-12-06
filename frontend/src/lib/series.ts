@@ -1,5 +1,5 @@
 import type { DailyResultStats } from "../api";
-import { addDays, diffDays, formatDate, parseISODate } from "./dates";
+import { addDays, diffDays, formatDate, parseISODate, startOfWeek } from "./dates";
 
 export type CandlePoint = {
   date: string;
@@ -13,7 +13,12 @@ export type CandlePoint = {
   dayMax?: number;
   percent?: number;
   delta?: number;
+  /** Last day covered by this candle (set on weekly/monthly candles). */
+  endDate?: string;
 };
+
+export type Period = "daily" | "weekly" | "monthly";
+export const PERIODS: Period[] = ["daily", "weekly", "monthly"];
 
 export type RangeKey = "1W" | "2W" | "1M" | "3M" | "All";
 export const RANGE_KEYS: RangeKey[] = ["1W", "2W", "1M", "3M", "All"];
@@ -102,4 +107,40 @@ export function summarizeOverall(series: CandlePoint[]) {
     todayDelta: last.isToday && last.hasData ? last.delta ?? null : null,
     sinceStart: last.close - 1
   };
+}
+
+const periodKey = (iso: string, period: Period) =>
+  period === "monthly" ? iso.slice(0, 7) : formatDate(startOfWeek(parseISODate(iso)));
+
+/** Merges daily candles into one candle per Sunday-based week or calendar month. */
+export function aggregateSeries(series: CandlePoint[], period: Period): CandlePoint[] {
+  if (period === "daily") {
+    return series;
+  }
+  const out: CandlePoint[] = [];
+  let key: string | null = null;
+  for (const p of series) {
+    const k = periodKey(p.date, period);
+    const cur = out[out.length - 1];
+    if (k !== key || !cur) {
+      key = k;
+      out.push({ ...p, endDate: p.date });
+      continue;
+    }
+    cur.close = p.close;
+    cur.high = Math.max(cur.high, p.high);
+    cur.low = Math.min(cur.low, p.low);
+    cur.isToday = cur.isToday || p.isToday;
+    cur.endDate = p.date;
+    if (p.hasData) {
+      cur.hasData = true;
+      cur.dayScore = (cur.dayScore ?? 0) + (p.dayScore ?? 0);
+      cur.dayMax = (cur.dayMax ?? 0) + (p.dayMax ?? 0);
+    }
+  }
+  for (const c of out) {
+    c.percent = c.hasData && c.dayMax ? (c.dayScore ?? 0) / c.dayMax : undefined;
+    c.delta = c.hasData && c.open > 0 ? c.close / c.open - 1 : undefined;
+  }
+  return out;
 }

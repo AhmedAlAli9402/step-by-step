@@ -1,5 +1,6 @@
 import type { DailyResultStats } from "../../api";
 import {
+  aggregateSeries,
   buildCandleSeries,
   computeProgressStats,
   sliceRange,
@@ -89,5 +90,59 @@ describe("summarizeOverall", () => {
     const noToday = buildCandleSeries({ "2026-12-05": r(0.7, 0.04) }, "2026-12-06");
     expect(summarizeOverall(noToday).todayDelta).toBeNull();
     expect(summarizeOverall([])).toEqual({ todayDelta: null, sinceStart: null });
+  });
+});
+
+describe("aggregateSeries", () => {
+  // Thu 2026-11-26 .. Tue 2026-12-08: spans two months and three Sunday-based weeks.
+  const series = buildCandleSeries(
+    {
+      "2026-11-26": r(0.8, 0.1, 8, 10),
+      "2026-11-28": r(0.2, -0.1, 2, 10),
+      "2026-12-01": r(0.6, 0.05, 6, 10),
+      "2026-12-07": r(0.9, 0.2, 9, 10)
+    },
+    "2026-12-08"
+  );
+
+  it("returns the series unchanged for daily", () => {
+    expect(aggregateSeries(series, "daily")).toBe(series);
+  });
+
+  it("groups into Sunday-based weeks with open/close/high/low and summed points", () => {
+    const weeks = aggregateSeries(series, "weekly");
+    expect(weeks.map((w) => [w.date, w.endDate])).toEqual([
+      ["2026-11-26", "2026-11-28"],
+      ["2026-11-29", "2026-12-05"],
+      ["2026-12-06", "2026-12-08"]
+    ]);
+    const first = weeks[0];
+    expect(first.open).toBe(1);
+    expect(first.close).toBeCloseTo(0.99);
+    expect(first.high).toBeCloseTo(1.1);
+    expect(first.low).toBeCloseTo(0.99);
+    expect(first).toMatchObject({ hasData: true, dayScore: 10, dayMax: 20, percent: 0.5, isToday: false });
+    expect(first.delta).toBeCloseTo(-0.01);
+    expect(weeks[2]).toMatchObject({ isToday: true, dayScore: 9, dayMax: 10 });
+  });
+
+  it("groups into calendar months", () => {
+    const months = aggregateSeries(series, "monthly");
+    expect(months.map((m) => [m.date, m.endDate])).toEqual([
+      ["2026-11-26", "2026-11-30"],
+      ["2026-12-01", "2026-12-08"]
+    ]);
+    expect(months[1].open).toBeCloseTo(0.99);
+    expect(months[1].close).toBeCloseTo(0.99 * 1.05 * 1.2);
+    expect(months[1]).toMatchObject({ dayScore: 15, dayMax: 20 });
+  });
+
+  it("marks periods without scored days as having no data", () => {
+    const flat = buildCandleSeries({ "2026-11-02": r(0.6, 0.01) }, "2026-11-20");
+    const weeks = aggregateSeries(flat, "weekly");
+    expect(weeks[1].hasData).toBe(false);
+    expect(weeks[1].dayScore).toBeUndefined();
+    expect(weeks[1].dayMax).toBeUndefined();
+    expect(weeks[1].open).toBeCloseTo(weeks[1].close);
   });
 });
