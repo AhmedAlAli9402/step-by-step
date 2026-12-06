@@ -2,6 +2,8 @@ import type { DailyResultStats } from "../../api";
 import {
   aggregateSeries,
   buildCandleSeries,
+  chartBounds,
+  rangeChange,
   computeProgressStats,
   sliceRange,
   summarizeOverall
@@ -144,5 +146,42 @@ describe("aggregateSeries", () => {
     expect(weeks[1].dayScore).toBeUndefined();
     expect(weeks[1].dayMax).toBeUndefined();
     expect(weeks[1].open).toBeCloseTo(weeks[1].close);
+  });
+});
+
+describe("rangeChange", () => {
+  it("is the change from the first candle's open to the last candle's close", () => {
+    const series = buildCandleSeries(
+      { "2026-12-01": r(0.8, 0.1), "2026-12-03": r(0.3, -0.2) },
+      "2026-12-04"
+    );
+    expect(rangeChange(series)).toBeCloseTo(1 * 1.1 * 0.8 - 1);
+    // A later window starts from that day's open, not from 1.
+    expect(rangeChange(series.slice(2))).toBeCloseTo(0.8 - 1);
+  });
+
+  it("is null without candles", () => {
+    expect(rangeChange([])).toBeNull();
+  });
+});
+
+describe("chartBounds", () => {
+  it("spans the lowest low and highest high, widened by 5% of each value", () => {
+    const series = buildCandleSeries(
+      { "2026-12-01": r(0.8, 0.2), "2026-12-02": r(0.2, -0.5) },
+      "2026-12-02"
+    );
+    // highs/lows: 1 → 1.2, then 1.2 → 0.6
+    const { lo, hi } = chartBounds(series);
+    expect(lo).toBeCloseTo(0.6 * 0.95);
+    expect(hi).toBeCloseTo(1.2 * 1.05);
+  });
+
+  it("keeps a minimum height for flat or empty data", () => {
+    const flat = buildCandleSeries({ "2026-12-01": r(0.5, 0) }, "2026-12-01");
+    const { lo, hi } = chartBounds(flat);
+    expect(hi - lo).toBeGreaterThanOrEqual(0.02);
+    expect((hi + lo) / 2).toBeCloseTo(1);
+    expect(chartBounds([])).toEqual({ lo: 0.99, hi: 1.01 });
   });
 });

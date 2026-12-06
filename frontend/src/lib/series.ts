@@ -144,3 +144,41 @@ export function aggregateSeries(series: CandlePoint[], period: Period): CandlePo
   }
   return out;
 }
+
+/** Labels for what a range's change is measured over. */
+export const RANGE_LABELS: Record<RangeKey, string> = {
+  "1W": "past week",
+  "2W": "past 2 weeks",
+  "1M": "past month",
+  "3M": "past 3 months",
+  All: "since you started"
+};
+
+/** Overall-score change across the candles: last close relative to the first open. */
+export function rangeChange(series: CandlePoint[]): number | null {
+  const first = series[0];
+  const last = series[series.length - 1];
+  if (!first || !last || first.open <= 0) {
+    return null;
+  }
+  return last.close / first.open - 1;
+}
+
+/** Headroom above the highest value and below the lowest, as a fraction of each value. */
+const BOUNDS_PAD = 0.05;
+const MIN_SPAN = 0.02;
+
+/** Y-axis range for a chart: lowest low − 5% to highest high + 5%, never flatter than MIN_SPAN. */
+export function chartBounds(series: CandlePoint[]): { lo: number; hi: number } {
+  if (series.length === 0) {
+    return { lo: 1 - MIN_SPAN / 2, hi: 1 + MIN_SPAN / 2 };
+  }
+  let lo = Math.min(...series.map((p) => p.low)) * (1 - BOUNDS_PAD);
+  let hi = Math.max(...series.map((p) => p.high)) * (1 + BOUNDS_PAD);
+  if (hi - lo < MIN_SPAN) {
+    const mid = (hi + lo) / 2;
+    lo = mid - MIN_SPAN / 2;
+    hi = mid + MIN_SPAN / 2;
+  }
+  return { lo, hi };
+}

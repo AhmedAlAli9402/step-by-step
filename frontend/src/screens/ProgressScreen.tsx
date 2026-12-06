@@ -13,6 +13,8 @@ import {
   CandlePoint,
   computeProgressStats,
   Period,
+  RANGE_LABELS,
+  rangeChange,
   RANGE_KEYS,
   RangeKey,
   sliceRange,
@@ -47,6 +49,7 @@ export function ProgressScreen({ overallScore, series, onOpenDay, onOpenProfile 
   const rangeStats = useMemo(() => computeProgressStats(visible), [visible]);
   const streak = useMemo(() => computeProgressStats(series).streak, [series]);
   const overall = summarizeOverall(series);
+  const change = useMemo(() => rangeChange(visible), [visible]);
 
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: SPACE.xl, gap: SPACE.md }}>
@@ -61,13 +64,16 @@ export function ProgressScreen({ overallScore, series, onOpenDay, onOpenProfile 
           <AppText variant="numHero">{overallScore.toFixed(2)}</AppText>
         </View>
         <View style={{ alignItems: "flex-end", gap: 4 }}>
-          {overall.todayDelta !== null && (
-            <AppText variant="numLg" color={overall.todayDelta >= 0 ? "up" : "down"}>
-              {overall.todayDelta >= 0 ? "▲" : "▼"} {pct(overall.todayDelta)} today
-            </AppText>
+          {change !== null && (
+            <>
+              <AppText variant="numLg" color={change >= 0 ? "up" : "down"}>
+                {change >= 0 ? "▲" : "▼"} {pct(change)}
+              </AppText>
+              <AppText variant="caption" color="muted">{RANGE_LABELS[range]}</AppText>
+            </>
           )}
-          {overall.sinceStart !== null && (
-            <AppText variant="caption" color="muted">{pct(overall.sinceStart)} since you started</AppText>
+          {overall.todayDelta !== null && (
+            <AppText variant="caption" color="muted">{pct(overall.todayDelta)} today</AppText>
           )}
         </View>
       </Card>

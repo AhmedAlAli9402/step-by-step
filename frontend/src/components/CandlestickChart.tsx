@@ -8,7 +8,7 @@ import {
 } from "react-native-gesture-handler";
 import Svg, { Line, Rect, Text as SvgText } from "react-native-svg";
 import { formatShortDate, parseISODate } from "../lib/dates";
-import { CandlePoint, Period } from "../lib/series";
+import { CandlePoint, chartBounds, Period } from "../lib/series";
 import { makeStyles, useTheme } from "../theme/ThemeContext";
 import { FONTS } from "../theme/tokens";
 import { AppText } from "./AppText";
@@ -145,13 +145,8 @@ export function CandlestickChart({ series, height = 200, period = "daily", onOpe
   const first = Math.min(Math.max(0, Math.floor(offset / slot)), Math.max(n - 1, 0));
   const lastIdx = Math.min(n - 1, Math.max(first, Math.ceil((offset + viewportW) / slot) - 1));
   const onScreen = series.slice(first, lastIdx + 1);
-  const zoomed = scale > 1.001;
-  // Fully zoomed out, keep the 1.00 starting line in view; zoomed in, fit what is visible.
-  const minV = Math.min(...onScreen.map((p) => p.low), ...(zoomed ? [] : [1]));
-  const maxV = Math.max(...onScreen.map((p) => p.high), ...(zoomed ? [] : [1]));
-  const pad = Math.max(maxV - minV, 0.02) * 0.08;
-  const lo = minV - pad;
-  const hi = maxV + pad;
+  // Fit the y-axis to the candles on screen: lowest low − 5% to highest high + 5%.
+  const { lo, hi } = chartBounds(onScreen);
   const y = (v: number) => TOP + ((hi - v) / (hi - lo)) * (bottom - TOP);
   const bodyW = Math.max(1, Math.min(14, slot * 0.6));
   const ticks = [0, 1, 2, 3].map((i) => hi - ((hi - lo) * (i + 0.5)) / 4);
