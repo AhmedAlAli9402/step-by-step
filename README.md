@@ -57,7 +57,13 @@ The app expects the backend to be reachable via `http://localhost:8080` by defau
 EXPO_PUBLIC_API_URL=http://<your-ip>:8080 npm run start
 ```
 
-You'll see a month view calendar at the top of the app. Tap any day (or use the "Jump to today" shortcut) and the app opens a full-screen day view where you can focus on that day's tasks. The add-task form lets you assign a `max` score (up to 10) and each task includes a slider for logging results: the first 60% represents the main goal (“you did what you had to do”) and the remaining 40% is bonus territory with encouraging messages at 25%, 50%, 75%, and 100% completion. You can also toggle a weekly mode to create the same task across multiple days of the week in a single action (and later remove all future occurrences of that weekly task). The day view aggregates the total score, turning green when you clear 50% (red if not) and updates an overall score (starting at 1, also shown on the homepage) that shifts up or down by the day's percentage difference (capped at ±20% per day and applied multiplicatively). Use the on-screen form to add tasks for the currently selected day, tap a task to toggle completion, and use the delete button to remove it. Pull down on the list to refresh.
+The app has three tabs:
+
+- **Today** — the selected day's tasks. Step between days with the arrows or the week strip. Each task has a score slider: the base goal (60% of its max) fills most of the track and the rest is bonus, with encouraging messages as you go. The day card shows the day's percent (green at 50% or more). Use **Add task** to create a task with a max score (1–10), optionally repeating on chosen weekdays this week.
+- **Progress** — your overall score (starts at 1 and moves by each day's result, capped at ±20% per day) and a candlestick chart of it. Pick a range (1W–All), tap a candle for details, tap again to open that day. Streak, best day and green-day counts sit underneath.
+- **Calendar** — month view colored by each day's result. Tap a day to open it.
+
+The profile button (top right on Progress and Calendar) holds login/logout and the light/dark switch.
 
 ## Updating the Android APK on your phone
 
