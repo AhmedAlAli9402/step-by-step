@@ -13,4 +13,5 @@
 *.log
 /frontend/.env
 /backend/.env
-/frontend/android/frontend/screenshots/
+/frontend/android/
+/frontend/screenshots/
