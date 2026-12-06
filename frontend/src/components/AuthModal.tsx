@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Modal, Pressable, TextInput, View } from "react-native";
+import { ActivityIndicator, Modal, Pressable, TextInput, View } from "react-native";
 import { AuthMode } from "../hooks/useAuth";
 import { makeStyles, useTheme } from "../theme/ThemeContext";
 import { FONTS, RADIUS, SPACE } from "../theme/tokens";
@@ -39,13 +39,15 @@ type Props = {
   visible: boolean;
   mode: AuthMode;
   error: string | null;
+  /** Non-error status, e.g. while the server wakes up. */
+  notice?: string | null;
   submitting: boolean;
   onMode: (m: AuthMode) => void;
   onSubmit: (u: string, p: string, c: string) => void;
   onGuest: () => void;
 };
 
-export function AuthModal({ visible, mode, error, submitting, onMode, onSubmit, onGuest }: Props) {
+export function AuthModal({ visible, mode, error, notice, submitting, onMode, onSubmit, onGuest }: Props) {
   const s = useStyles();
   const { colors } = useTheme();
   const [username, setUsername] = useState("");
@@ -91,6 +93,12 @@ export function AuthModal({ visible, mode, error, submitting, onMode, onSubmit, 
           {field("authUser", "Username", username, setUsername, false, "moonshot")}
           {field("authPass", "Password", password, setPassword, true, "••••••••")}
           {mode === "register" && field("authConfirm", "Confirm password", confirm, setConfirm, true, "••••••••")}
+          {notice && !error && (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.sm }} accessibilityLiveRegion="polite">
+              <ActivityIndicator size="small" color={colors.up} />
+              <AppText variant="label" color="muted" style={{ flex: 1 }}>{notice}</AppText>
+            </View>
+          )}
           {error && <AppText variant="label" color="down">{error}</AppText>}
           <Pressable
             accessibilityRole="button"

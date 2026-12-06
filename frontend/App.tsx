@@ -7,7 +7,7 @@ import {
 } from "@expo-google-fonts/space-grotesk";
 import { useFonts } from "expo-font";
 import { StatusBar } from "expo-status-bar";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { ActivityIndicator, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
@@ -17,6 +17,7 @@ import { TabBar, TabKey } from "./src/components/TabBar";
 import { useAuth } from "./src/hooks/useAuth";
 import { useStats } from "./src/hooks/useStats";
 import { todayISO } from "./src/lib/dates";
+import { wakeServer } from "./src/lib/network";
 import { CalendarScreen } from "./src/screens/CalendarScreen";
 import { ProgressScreen } from "./src/screens/ProgressScreen";
 import { TodayScreen } from "./src/screens/TodayScreen";
@@ -79,6 +80,7 @@ function Root() {
         visible={auth.visible}
         mode={auth.mode}
         error={auth.error}
+        notice={auth.notice}
         submitting={auth.submitting}
         onMode={auth.setMode}
         onSubmit={auth.submit}
@@ -89,6 +91,11 @@ function Root() {
 }
 
 export default function App() {
+  // Start waking the API while fonts load and the user types their password.
+  useEffect(() => {
+    wakeServer();
+  }, []);
+
   const [fontsLoaded, fontError] = useFonts({
     SpaceGrotesk_400Regular,
     SpaceGrotesk_500Medium,
