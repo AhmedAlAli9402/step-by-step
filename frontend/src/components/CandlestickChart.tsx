@@ -1,8 +1,14 @@
-import React, { useEffect, useState } from "react";
-import { View } from "react-native";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { NativeScrollEvent, NativeSyntheticEvent, ScrollView, View } from "react-native";
+import {
+  PinchGestureHandler,
+  PinchGestureHandlerGestureEvent,
+  PinchGestureHandlerStateChangeEvent,
+  State
+} from "react-native-gesture-handler";
 import Svg, { Line, Rect, Text as SvgText } from "react-native-svg";
-import { formatShortDate } from "../lib/dates";
-import { CandlePoint } from "../lib/series";
+import { formatShortDate, parseISODate } from "../lib/dates";
+import { CandlePoint, Period } from "../lib/series";
 import { makeStyles, useTheme } from "../theme/ThemeContext";
 import { FONTS } from "../theme/tokens";
 import { AppText } from "./AppText";
@@ -10,6 +16,10 @@ import { AppText } from "./AppText";
 const AXIS_W = 44;
 const X_LABEL_H = 22;
 const TOP = 10;
+/** Zooming stops once this many candles fill the screen. */
+const MIN_VISIBLE = 7;
+/** Candles drawn beyond each edge of the screen, so scrolling never shows a gap. */
+const RENDER_BUFFER = 20;
 
 const useStyles = makeStyles((c) => ({
   tooltip: {
@@ -22,143 +32,256 @@ const useStyles = makeStyles((c) => ({
   }
 }));
 
+const monthLabel = (iso: string, long: boolean) =>
+  parseISODate(iso).toLocaleDateString(undefined, long ? { month: "long", year: "numeric" } : { month: "short" });
+
+/** Axis label (short) or tooltip title (long) for a candle. */
+export function candleLabel(p: CandlePoint, period: Period, long = false) {
+  if (period === "monthly") return monthLabel(p.date, long);
+  if (period === "weekly") {
+    return long && p.endDate && p.endDate !== p.date
+      ? `${formatShortDate(p.date)} – ${formatShortDate(p.endDate)}`
+      : formatShortDate(p.date);
+  }
+  return p.isToday ? "Today" : formatShortDate(p.date);
+}
+
 type Props = {
   series: CandlePoint[];
   height?: number;
+  period?: Period;
+  /** Only offered for daily candles: tapping a selected candle opens that day. */
   onOpenDay?: (date: string) => void;
 };
 
-export function CandlestickChart({ series, height = 200, onOpenDay }: Props) {
+export function CandlestickChart({ series, height = 200, period = "daily", onOpenDay }: Props) {
   const { colors } = useTheme();
   const s = useStyles();
   const [width, setWidth] = useState(0);
   const [selected, setSelected] = useState<number | null>(null);
+  const [scale, setScale] = useState(1);
+  const [offset, setOffset] = useState(0);
+  const [pinching, setPinching] = useState(false);
+  const scrollRef = useRef<ScrollView | null>(null);
+  const scaleRef = useRef(1);
+  const offsetRef = useRef(0);
+  const pinchStartRef = useRef(1);
+  const pinchingRef = useRef(false);
+  const pendingScrollRef = useRef<"end" | "keep">("end");
+
+  const n = series.length;
+  const viewportW = Math.max(width - AXIS_W, 1);
+  const maxScale = Math.max(1, n / MIN_VISIBLE);
+  const contentW = viewportW * scale;
+  const slot = contentW / Math.max(n, 1);
+  const plotH = height - X_LABEL_H;
+  const bottom = plotH - 2;
+
+  // New data length or grouping: zoom out fully and show the latest candles.
+  useEffect(() => {
+    setSelected(null);
+    setScale(1);
+    scaleRef.current = 1;
+    pendingScrollRef.current = "end";
+  }, [n, period]);
 
   useEffect(() => setSelected(null), [series]);
 
-  const plotW = Math.max(width - AXIS_W, 1);
-  const bottom = height - X_LABEL_H;
-  const lows = series.map((p) => p.low);
-  const highs = series.map((p) => p.high);
-  const minV = Math.min(...lows, 1);
-  const maxV = Math.max(...highs, 1);
+  const applyPendingScroll = useCallback((laidOutWidth: number) => {
+    const maxOffset = Math.max(0, laidOutWidth - viewportW);
+    const target = pendingScrollRef.current === "end" ? maxOffset : Math.min(offsetRef.current, maxOffset);
+    offsetRef.current = target;
+    setOffset(target);
+    scrollRef.current?.scrollTo({ x: target, animated: false });
+    pendingScrollRef.current = "keep";
+  }, [viewportW]);
+
+  const zoomTo = useCallback(
+    (next: number) => {
+      const clamped = Math.min(Math.max(next, 1), maxScale);
+      const prev = scaleRef.current;
+      if (Math.abs(clamped - prev) < 0.001) return;
+      // Keep the candle under the centre of the screen in place while zooming.
+      const centre = offsetRef.current + viewportW / 2;
+      const nextOffset = centre * (clamped / prev) - viewportW / 2;
+      offsetRef.current = Math.min(Math.max(nextOffset, 0), Math.max(0, viewportW * clamped - viewportW));
+      scaleRef.current = clamped;
+      pendingScrollRef.current = "keep";
+      setSelected(null);
+      setOffset(offsetRef.current);
+      setScale(clamped);
+    },
+    [maxScale, viewportW]
+  );
+
+  const onPinch = useCallback(
+    (e: PinchGestureHandlerGestureEvent) => {
+      if (e.nativeEvent.state === State.ACTIVE) zoomTo(pinchStartRef.current * e.nativeEvent.scale);
+    },
+    [zoomTo]
+  );
+
+  const onPinchState = useCallback((e: PinchGestureHandlerStateChangeEvent) => {
+    const { state } = e.nativeEvent;
+    if (state === State.BEGAN || state === State.ACTIVE) {
+      if (!pinchingRef.current) pinchStartRef.current = scaleRef.current;
+      pinchingRef.current = true;
+      setPinching(true);
+    } else if (state === State.END || state === State.CANCELLED || state === State.FAILED) {
+      pinchingRef.current = false;
+      setPinching(false);
+    }
+  }, []);
+
+  const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    // While pinching, the zoom owns the position; the ScrollView briefly reports
+    // clamped offsets as the content grows, which would drag the zoom off-centre.
+    if (pinchingRef.current) return;
+    offsetRef.current = e.nativeEvent.contentOffset.x;
+    setOffset(e.nativeEvent.contentOffset.x);
+  };
+
+  // Candles on screen drive the y-axis range, like the original chart.
+  const first = Math.min(Math.max(0, Math.floor(offset / slot)), Math.max(n - 1, 0));
+  const lastIdx = Math.min(n - 1, Math.max(first, Math.ceil((offset + viewportW) / slot) - 1));
+  const onScreen = series.slice(first, lastIdx + 1);
+  const zoomed = scale > 1.001;
+  // Fully zoomed out, keep the 1.00 starting line in view; zoomed in, fit what is visible.
+  const minV = Math.min(...onScreen.map((p) => p.low), ...(zoomed ? [] : [1]));
+  const maxV = Math.max(...onScreen.map((p) => p.high), ...(zoomed ? [] : [1]));
   const pad = Math.max(maxV - minV, 0.02) * 0.08;
   const lo = minV - pad;
   const hi = maxV + pad;
   const y = (v: number) => TOP + ((hi - v) / (hi - lo)) * (bottom - TOP);
-  const slot = plotW / Math.max(series.length, 1);
   const bodyW = Math.max(1, Math.min(14, slot * 0.6));
   const ticks = [0, 1, 2, 3].map((i) => hi - ((hi - lo) * (i + 0.5)) / 4);
-  const last = series[series.length - 1];
+  const last = series[n - 1];
+  const showTag = !!last && last.close >= lo && last.close <= hi;
+  const renderFrom = Math.max(0, first - RENDER_BUFFER);
+  const renderTo = Math.min(n - 1, lastIdx + RENDER_BUFFER);
+
+  const visibleCount = lastIdx - first + 1;
   const labelIdx = Array.from(
-    new Set([0, Math.floor(series.length / 3), Math.floor((2 * series.length) / 3), series.length - 1])
-  ).filter((i) => i >= 0 && i < series.length);
+    new Set([first, first + Math.floor(visibleCount / 3), first + Math.floor((2 * visibleCount) / 3), lastIdx])
+  ).filter((i) => i >= 0 && i < n);
 
   const onTap = (i: number) => {
-    if (selected === i) {
-      onOpenDay?.(series[i].date);
+    if (selected === i && onOpenDay) {
+      onOpenDay(series[i].date);
       return;
     }
     setSelected(i);
   };
 
   const sel = selected !== null ? series[selected] : null;
-  const selPct = sel && sel.hasData ? (sel.close / sel.open - 1) * 100 : null;
+  const selPct = sel && sel.hasData && sel.open > 0 ? (sel.close / sel.open - 1) * 100 : null;
+  const noun = period === "monthly" ? "months" : period === "weekly" ? "weeks" : "days";
 
   return (
     <View
       style={{ height }}
       onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
-      accessibilityLabel={`Candlestick chart of overall score, ${series.length} days`}
+      accessibilityLabel={`Candlestick chart of overall score, ${n} ${noun}`}
     >
-      {width > 0 && series.length > 0 && (
-        <Svg width={width} height={height}>
-          {ticks.map((t) => (
-            <React.Fragment key={t}>
-              <Line x1={0} x2={plotW} y1={y(t)} y2={y(t)} stroke={colors.grid} strokeWidth={1} />
-              {/* Skip axis labels that would collide with the last-value tag. */}
-              {!(last && Math.abs(y(t) - y(last.close)) < 16) && (
-                <SvgText x={width - 2} y={y(t) + 4} textAnchor="end" fontSize={11} fontFamily={FONTS.mono} fill={colors.muted}>
-                  {t.toFixed(2)}
-                </SvgText>
-              )}
-            </React.Fragment>
-          ))}
-          {lo < 1 && hi > 1 && (
-            <Line x1={0} x2={plotW} y1={y(1)} y2={y(1)} stroke={colors.muted} strokeWidth={1} strokeDasharray="4 4" />
-          )}
-          {series.map((p, i) => {
-            const cx = slot * i + slot / 2;
-            const color = !p.hasData ? colors.muted : p.close >= p.open ? colors.up : colors.down;
-            const top = Math.min(y(p.open), y(p.close));
-            const h = Math.max(2, Math.abs(y(p.open) - y(p.close)));
-            return (
-              <React.Fragment key={p.date}>
-                {p.isToday && (
-                  <Line x1={cx} x2={cx} y1={TOP - 6} y2={bottom} stroke={colors.ink} strokeOpacity={0.25} />
+      {width > 0 && n > 0 && (
+        <PinchGestureHandler onGestureEvent={onPinch} onHandlerStateChange={onPinchState}>
+          <View style={{ flexDirection: "row", height: plotH }}>
+            <ScrollView
+              ref={scrollRef}
+              horizontal
+              scrollEnabled={!pinching}
+              showsHorizontalScrollIndicator={false}
+              onScroll={onScroll}
+              scrollEventThrottle={16}
+              onContentSizeChange={applyPendingScroll}
+              style={{ width: viewportW, flexGrow: 0 }}
+            >
+              <Svg width={contentW} height={plotH}>
+                {ticks.map((t) => (
+                  <Line key={t} x1={0} x2={contentW} y1={y(t)} y2={y(t)} stroke={colors.grid} strokeWidth={1} />
+                ))}
+                {lo < 1 && hi > 1 && (
+                  <Line x1={0} x2={contentW} y1={y(1)} y2={y(1)} stroke={colors.muted} strokeWidth={1} strokeDasharray="4 4" />
                 )}
-                <Line x1={cx} x2={cx} y1={y(p.high)} y2={y(p.low)} stroke={color} strokeWidth={1.5} />
-                <Rect x={cx - bodyW / 2} y={top} width={bodyW} height={h} rx={2} fill={color} />
-                <Rect
-                  x={slot * i}
-                  y={0}
-                  width={slot}
-                  height={bottom}
-                  fill="transparent"
-                  onPress={() => onTap(i)}
-                />
-              </React.Fragment>
-            );
-          })}
-          {last && (
-            <>
-              <Rect
-                x={plotW + 2}
-                y={y(last.close) - 9}
-                width={AXIS_W - 2}
-                height={18}
-                rx={4}
-                fill={last.close >= 1 ? colors.up : colors.down}
-              />
-              <SvgText
-                x={width - 3}
-                y={y(last.close) + 4}
-                textAnchor="end"
-                fontSize={11}
-                fontFamily={FONTS.monoBold}
-                fill={colors.accentInk}
-              >
-                {last.close.toFixed(2)}
-              </SvgText>
-            </>
-          )}
+                {series.slice(renderFrom, renderTo + 1).map((p, k) => {
+                  const i = renderFrom + k;
+                  const cx = slot * i + slot / 2;
+                  const color = !p.hasData ? colors.muted : p.close >= p.open ? colors.up : colors.down;
+                  const top = Math.min(y(p.open), y(p.close));
+                  const h = Math.max(2, Math.abs(y(p.open) - y(p.close)));
+                  return (
+                    <React.Fragment key={p.date}>
+                      {p.isToday && (
+                        <Line x1={cx} x2={cx} y1={TOP - 6} y2={bottom} stroke={colors.ink} strokeOpacity={0.25} />
+                      )}
+                      {i === selected && (
+                        <Rect x={slot * i} y={0} width={slot} height={bottom} fill={colors.ink} fillOpacity={0.06} />
+                      )}
+                      <Line x1={cx} x2={cx} y1={y(p.high)} y2={y(p.low)} stroke={color} strokeWidth={1.5} />
+                      <Rect x={cx - bodyW / 2} y={top} width={bodyW} height={h} rx={2} fill={color} />
+                      <Rect
+                        x={slot * i}
+                        y={0}
+                        width={slot}
+                        height={bottom}
+                        fill="transparent"
+                        onPress={() => onTap(i)}
+                      />
+                    </React.Fragment>
+                  );
+                })}
+              </Svg>
+            </ScrollView>
+            <Svg width={AXIS_W} height={plotH}>
+              {ticks.map((t) =>
+                // Skip axis labels that would collide with the last-value tag.
+                showTag && Math.abs(y(t) - y(last.close)) < 16 ? null : (
+                  <SvgText key={t} x={AXIS_W - 2} y={y(t) + 4} textAnchor="end" fontSize={11} fontFamily={FONTS.mono} fill={colors.muted}>
+                    {t.toFixed(2)}
+                  </SvgText>
+                )
+              )}
+              {showTag && (
+                <>
+                  <Rect x={2} y={y(last.close) - 9} width={AXIS_W - 2} height={18} rx={4} fill={last.close >= 1 ? colors.up : colors.down} />
+                  <SvgText x={AXIS_W - 3} y={y(last.close) + 4} textAnchor="end" fontSize={11} fontFamily={FONTS.monoBold} fill={colors.accentInk}>
+                    {last.close.toFixed(2)}
+                  </SvgText>
+                </>
+              )}
+            </Svg>
+          </View>
+        </PinchGestureHandler>
+      )}
+      {width > 0 && n > 0 && (
+        <Svg width={viewportW} height={X_LABEL_H} pointerEvents="none">
           {labelIdx.map((i) => {
-            const p = series[i];
-            const anchor = i === 0 ? "start" : i === series.length - 1 ? "end" : "middle";
-            const x = i === 0 ? 0 : i === series.length - 1 ? plotW : slot * i + slot / 2;
+            const anchor = i === first ? "start" : i === lastIdx ? "end" : "middle";
+            const x = i === first ? 0 : i === lastIdx ? viewportW : slot * i + slot / 2 - offset;
             return (
-              <SvgText key={`x${i}`} x={x} y={height - 6} textAnchor={anchor} fontSize={11} fontFamily={FONTS.regular} fill={colors.muted}>
-                {p.isToday ? "Today" : formatShortDate(p.date)}
+              <SvgText key={`x${i}`} x={x} y={X_LABEL_H - 6} textAnchor={anchor} fontSize={11} fontFamily={FONTS.regular} fill={colors.muted}>
+                {candleLabel(series[i], period)}
               </SvgText>
             );
           })}
         </Svg>
       )}
-      {sel && (
+      {sel && selected !== null && (
         <View
           pointerEvents="none"
           style={[
             s.tooltip,
-            { left: Math.min(Math.max(slot * (selected ?? 0) - 60, 0), Math.max(plotW - 150, 0)) }
+            { left: Math.min(Math.max(slot * selected - offset - 60, 0), Math.max(viewportW - 170, 0)) }
           ]}
         >
-          <AppText variant="label" color="bg">
-            {sel.isToday ? "Today" : formatShortDate(sel.date)}
+          <AppText variant="label" color="bg">{candleLabel(sel, period, true)}</AppText>
+          <AppText variant="caption" color="bg">
+            {sel.hasData && selPct !== null
+              ? `${sel.dayScore ?? 0} / ${sel.dayMax ?? 0} pts · ${selPct >= 0 ? "+" : ""}${selPct.toFixed(1)}%`
+              : "No scored tasks"}
           </AppText>
           <AppText variant="caption" color="bg">
-            {sel.hasData
-              ? `${sel.dayScore ?? 0} / ${sel.dayMax ?? 0} pts · ${selPct! >= 0 ? "+" : ""}${selPct!.toFixed(1)}%`
-              : "No scored tasks"}
+            {sel.open.toFixed(2)} → {sel.close.toFixed(2)}
           </AppText>
           {onOpenDay && <AppText variant="caption" color="bg">Tap again to open</AppText>}
         </View>

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { Modal, ScrollView, useWindowDimensions, View } from "react-native";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { AppText } from "../components/AppText";
 import { Card } from "../components/Card";
@@ -8,8 +9,10 @@ import { IconButton } from "../components/IconButton";
 import { Segmented } from "../components/Segmented";
 import { StatTile } from "../components/StatTile";
 import {
+  aggregateSeries,
   CandlePoint,
   computeProgressStats,
+  Period,
   RANGE_KEYS,
   RangeKey,
   sliceRange,
@@ -17,6 +20,9 @@ import {
 } from "../lib/series";
 import { useTheme } from "../theme/ThemeContext";
 import { SPACE } from "../theme/tokens";
+
+const MODES = ["Daily", "Weekly", "Monthly"] as const;
+type Mode = (typeof MODES)[number];
 
 const pct = (v: number) => `${v >= 0 ? "+" : ""}${(v * 100).toFixed(1)}%`;
 
@@ -31,8 +37,13 @@ export function ProgressScreen({ overallScore, series, onOpenDay, onOpenProfile 
   const { colors } = useTheme();
   const { width, height } = useWindowDimensions();
   const [range, setRange] = useState<RangeKey>("2W");
+  const [mode, setMode] = useState<Mode>("Daily");
   const [expanded, setExpanded] = useState(false);
+  const period = mode.toLowerCase() as Period;
   const visible = useMemo(() => sliceRange(series, range), [series, range]);
+  const candles = useMemo(() => aggregateSeries(visible, period), [visible, period]);
+  // Weekly and monthly candles cover several days, so only daily candles open a day.
+  const openDay = period === "daily" ? onOpenDay : undefined;
   const rangeStats = useMemo(() => computeProgressStats(visible), [visible]);
   const streak = useMemo(() => computeProgressStats(series).streak, [series]);
   const overall = summarizeOverall(series);
@@ -69,10 +80,16 @@ export function ProgressScreen({ overallScore, series, onOpenDay, onOpenProfile 
           )}
         </View>
         <Segmented label="Chart range" options={RANGE_KEYS} value={range} onChange={setRange} />
-        {visible.length === 0 ? (
+        <Segmented label="Candle size" options={MODES} value={mode} onChange={setMode} />
+        {candles.length === 0 ? (
           <AppText variant="body" color="muted">No scored days yet. Score a task to start your chart.</AppText>
         ) : (
-          <CandlestickChart series={visible} onOpenDay={onOpenDay} />
+          <>
+            <CandlestickChart series={candles} period={period} onOpenDay={openDay} />
+            {candles.length > 7 && (
+              <AppText variant="caption" color="muted">Pinch to zoom · drag to scroll</AppText>
+            )}
+          </>
         )}
       </Card>
 
@@ -83,20 +100,26 @@ export function ProgressScreen({ overallScore, series, onOpenDay, onOpenProfile 
       </View>
 
       <Modal visible={expanded} animationType="fade" onRequestClose={() => setExpanded(false)} supportedOrientations={["portrait", "landscape"]}>
-        <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg, padding: SPACE.lg, gap: SPACE.md }}>
-          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-            <AppText variant="h2">Progress chart · {range}</AppText>
-            <IconButton icon="x" label="Close" onPress={() => setExpanded(false)} />
-          </View>
-          <CandlestickChart
-            series={visible}
-            height={width > height ? Math.max(height - 120, 220) : 320}
-            onOpenDay={(iso) => {
-              setExpanded(false);
-              onOpenDay(iso);
-            }}
-          />
-        </SafeAreaView>
+        <GestureHandlerRootView style={{ flex: 1 }}>
+          <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg, padding: SPACE.lg, gap: SPACE.md }}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+              <AppText variant="h2">Progress chart · {range} · {mode}</AppText>
+              <IconButton icon="x" label="Close" onPress={() => setExpanded(false)} />
+            </View>
+            <CandlestickChart
+              series={candles}
+              period={period}
+              height={width > height ? Math.max(height - 120, 220) : 320}
+              onOpenDay={
+                openDay &&
+                ((iso) => {
+                  setExpanded(false);
+                  openDay(iso);
+                })
+              }
+            />
+          </SafeAreaView>
+        </GestureHandlerRootView>
       </Modal>
     </ScrollView>
   );
