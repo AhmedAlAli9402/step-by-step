@@ -60,7 +60,7 @@ EXPO_PUBLIC_API_URL=http://<your-ip>:8080 npm run start
 The app has three tabs:
 
 - **Today** — the selected day's tasks. Step between days with the arrows or the week strip. Each task has a score slider: the base goal (60% of its max) fills most of the track and the rest is bonus, with encouraging messages as you go. The day card shows the day's percent (green at 50% or more). Use **Add task** to create a task with a max score (1–10), optionally repeating on chosen weekdays this week.
-- **Progress** — your overall score (starts at 1 and moves by each day's result, capped at ±20% per day) and a candlestick chart of it. Pick a range (1W–All), tap a candle for details, tap again to open that day. Streak, best day and green-day counts sit underneath.
+- **Progress** — your overall score (starts at 1 and moves by each day's result, capped at ±20% per day) and a candlestick chart of it. Pick a range (1W–All) and whether each candle is a day, a week or a month; pinch to zoom and drag to scroll. Tap a candle for details, and tap a daily candle again to open that day. Streak, best day and green-day counts sit underneath.
 - **Calendar** — month view colored by each day's result. Tap a day to open it.
 
 The profile button (top right on Progress and Calendar) holds login/logout and the light/dark switch.
