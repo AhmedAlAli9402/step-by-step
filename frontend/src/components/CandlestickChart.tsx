@@ -76,9 +76,12 @@ export function CandlestickChart({ series, height = 200, onOpenDay }: Props) {
           {ticks.map((t) => (
             <React.Fragment key={t}>
               <Line x1={0} x2={plotW} y1={y(t)} y2={y(t)} stroke={colors.grid} strokeWidth={1} />
-              <SvgText x={width - 2} y={y(t) + 4} textAnchor="end" fontSize={11} fontFamily={FONTS.mono} fill={colors.muted}>
-                {t.toFixed(2)}
-              </SvgText>
+              {/* Skip axis labels that would collide with the last-value tag. */}
+              {!(last && Math.abs(y(t) - y(last.close)) < 16) && (
+                <SvgText x={width - 2} y={y(t) + 4} textAnchor="end" fontSize={11} fontFamily={FONTS.mono} fill={colors.muted}>
+                  {t.toFixed(2)}
+                </SvgText>
+              )}
             </React.Fragment>
           ))}
           {lo < 1 && hi > 1 && (
