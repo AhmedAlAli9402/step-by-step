@@ -1,0 +1,11 @@
+# Files uploaded to EAS Build. Mirrors .gitignore, plus files that must never leave this machine.
+node_modules/
+/frontend/android/
+/frontend/ios/
+/frontend/dist/
+/frontend/screenshots/
+.expo/
+.idea/
+.env
+.env.*
+*.sql

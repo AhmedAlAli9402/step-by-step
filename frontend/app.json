@@ -23,14 +23,15 @@
       "bundler": "metro",
       "output": "single"
     },
-    "extra": {
-      "eas": {
-        "projectId": "local"
-      }
-    },
     "plugins": [
       "expo-font",
       "expo-status-bar"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "4afadd99-e3b3-49d9-89ca-6db223f0bd44"
+      }
+    },
+    "owner": "ahmedalali"
   }
 }
