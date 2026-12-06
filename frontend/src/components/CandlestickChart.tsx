@@ -62,7 +62,7 @@ export function CandlestickChart({ series, height = 200, period = "daily", onOpe
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState(0);
   const [pinching, setPinching] = useState(false);
-  const scrollRef = useRef<ScrollView | null>(null);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
   const scaleRef = useRef(1);
   const offsetRef = useRef(0);
   const pinchStartRef = useRef(1);

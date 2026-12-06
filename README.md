@@ -45,8 +45,11 @@ CORS is enabled for quick local development. Data now persists in Postgres, so r
 
 ## Frontend (React Native with Expo)
 
+Built on Expo SDK 58, which needs **Node 22.13 or newer**. `frontend/.nvmrc` pins Node 22, so with nvm run `nvm use` inside `frontend/` first.
+
 ```
 cd frontend
+nvm use
 npm install
 npm run start
 ```
@@ -84,6 +87,15 @@ versionName "1.1"
 ```
 
 ### 2. Build release APK
+
+The `android/` folder is generated and not committed. After an Expo SDK upgrade (or on a fresh clone), regenerate it first. Note this recreates `android/`, so re-apply any manual edits such as the `versionCode` bump from step 1 afterwards:
+
+```bash
+cd frontend
+npx expo prebuild --platform android --clean
+```
+
+Then build:
 
 ```bash
 cd frontend/android

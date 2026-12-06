@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useMemo, useState } from "react";
-import { StyleSheet } from "react-native";
+import { ImageStyle, StyleSheet, TextStyle, ViewStyle } from "react-native";
 import { COLORS, Colors, ThemeName } from "./tokens";
 
 export type Theme = {
@@ -25,10 +25,11 @@ export function useTheme(): Theme {
   return theme;
 }
 
+/** A map of named styles, as accepted by StyleSheet.create. */
+type NamedStyles<T> = { [P in keyof T]: ViewStyle | TextStyle | ImageStyle };
+
 /** Creates a hook returning a memoized StyleSheet built from the current colors. */
-export function makeStyles<T extends StyleSheet.NamedStyles<T> | StyleSheet.NamedStyles<any>>(
-  factory: (c: Colors) => T
-) {
+export function makeStyles<T extends NamedStyles<T>>(factory: (c: Colors) => T) {
   return function useStyles(): T {
     const { colors } = useTheme();
     return useMemo(() => StyleSheet.create(factory(colors)), [colors]);
