@@ -37,6 +37,28 @@ describe("withWakeRetry", () => {
     expect(fn).toHaveBeenCalledTimes(1);
   });
 
+  it("abandons an attempt that hangs past the timeout, aborts it and retries", async () => {
+    const signals: AbortSignal[] = [];
+    const fn = jest
+      .fn()
+      .mockImplementationOnce((signal: AbortSignal) => {
+        signals.push(signal);
+        return new Promise(() => {}); // stuck request: never settles
+      })
+      .mockImplementationOnce(() => Promise.resolve("ok"));
+    await expect(withWakeRetry(fn, { attemptTimeoutMs: 5, sleep: noSleep })).resolves.toBe("ok");
+    expect(fn).toHaveBeenCalledTimes(2);
+    expect(signals[0].aborted).toBe(true);
+  });
+
+  it("treats a timed-out attempt as the server being unavailable", async () => {
+    const fn = jest.fn(() => new Promise(() => {}));
+    let caught: unknown;
+    await withWakeRetry(fn, { attempts: 2, attemptTimeoutMs: 5, sleep: noSleep }).catch((e) => (caught = e));
+    expect(fn).toHaveBeenCalledTimes(2);
+    expect(isServerUnavailable(caught)).toBe(true);
+  });
+
   it("gives up after the given number of attempts and rethrows the last error", async () => {
     const fn = jest.fn().mockRejectedValue(new TypeError("Failed to fetch"));
     const sleep = jest.fn(noSleep);

@@ -151,10 +151,12 @@ export async function fetchStats(): Promise<StatsResponse> {
 export async function registerUser(
   username: string,
   password: string,
-  confirmPassword?: string
+  confirmPassword?: string,
+  signal?: AbortSignal
 ): Promise<AuthUser> {
   const response = await fetch(`${API_URL}/auth/register`, {
     method: "POST",
+    signal,
     headers: {
       "Content-Type": "application/json"
     },
@@ -163,9 +165,14 @@ export async function registerUser(
   return parseJSON<AuthUser>(response);
 }
 
-export async function loginUser(username: string, password: string): Promise<AuthUser> {
+export async function loginUser(
+  username: string,
+  password: string,
+  signal?: AbortSignal
+): Promise<AuthUser> {
   const response = await fetch(`${API_URL}/auth/login`, {
     method: "POST",
+    signal,
     headers: {
       "Content-Type": "application/json"
     },

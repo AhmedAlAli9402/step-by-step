@@ -1,6 +1,8 @@
 import { API_URL, ApiError } from "../api";
 
-// The API runs on a host that sleeps when idle; waking it has been measured at 75–90+ seconds.
+// The API runs on a host that sleeps when idle; waking it has been measured at 60–90+ seconds.
+// While it wakes, a request can also get stuck on the host's proxy and never be answered, even
+// after the server is up, so each attempt is time-boxed and retried on a fresh request.
 
 export const WAKING_MESSAGE = "Waking up the server… this can take a minute or two.";
 export const UNREACHABLE_MESSAGE =
@@ -9,17 +11,28 @@ export const UNREACHABLE_MESSAGE =
 /** Gateway errors the host returns while the server is starting. */
 const WAKING_STATUSES = [502, 503, 504];
 
+/** Thrown when an attempt got no answer within its time limit. */
+export class ServerTimeoutError extends Error {
+  constructor() {
+    super("The server took too long to answer");
+    this.name = "ServerTimeoutError";
+  }
+}
+
 /**
  * True when the request never got a real answer: fetch itself failed (shown in browsers as
  * "NetworkError…" / "Failed to fetch"), or the host answered with a gateway error.
  */
 export const isServerUnavailable = (err: unknown) =>
   err instanceof TypeError ||
+  err instanceof ServerTimeoutError ||
   (err instanceof ApiError && WAKING_STATUSES.includes(err.status));
 
 type RetryOptions = {
   attempts?: number;
   delayMs?: number;
+  /** Abandon (and abort) an attempt that has not settled after this long, then retry. */
+  attemptTimeoutMs?: number;
   /** Called before each retry, e.g. to tell the user the server is waking up. */
   onWaiting?: () => void;
   sleep?: (ms: number) => Promise<void>;
@@ -27,15 +40,34 @@ type RetryOptions = {
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** Runs `fn` once, rejecting with ServerTimeoutError (and aborting `fn`) if it takes too long. */
+function withTimeout<T>(fn: (signal: AbortSignal) => Promise<T>, timeoutMs: number): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new ServerTimeoutError());
+    }, timeoutMs);
+  });
+  return Promise.race([fn(controller.signal), timeout]).finally(() => clearTimeout(timer));
+}
+
 /** Runs `fn`, retrying while the server is unavailable. Real API errors are thrown at once. */
 export async function withWakeRetry<T>(
-  fn: () => Promise<T>,
-  // ~3 minutes of retries: comfortably longer than a cold start.
-  { attempts = 30, delayMs = 6000, onWaiting, sleep = defaultSleep }: RetryOptions = {}
+  fn: (signal: AbortSignal) => Promise<T>,
+  // ~3 minutes in total: comfortably longer than a cold start.
+  {
+    attempts = 12,
+    delayMs = 2000,
+    attemptTimeoutMs = 15000,
+    onWaiting,
+    sleep = defaultSleep,
+  }: RetryOptions = {}
 ): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await fn();
+      return await withTimeout(fn, attemptTimeoutMs);
     } catch (err) {
       if (!isServerUnavailable(err) || attempt >= attempts) {
         throw err;
