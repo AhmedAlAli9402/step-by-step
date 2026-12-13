@@ -43,10 +43,10 @@ export function useAuth() {
         setError(null);
         setSubmitting(true);
         const next = await withWakeRetry(
-          () =>
+          (signal) =>
             mode === "register"
-              ? registerUser(username.trim(), password, confirm)
-              : loginUser(username.trim(), password),
+              ? registerUser(username.trim(), password, confirm, signal)
+              : loginUser(username.trim(), password, signal),
           { onWaiting: () => setNotice(WAKING_MESSAGE) }
         );
         setUser(next);
