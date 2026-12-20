@@ -20,13 +20,15 @@ export class ServerTimeoutError extends Error {
 }
 
 /**
- * True when the request never got a real answer: fetch itself failed (shown in browsers as
- * "NetworkError…" / "Failed to fetch"), or the host answered with a gateway error.
+ * True when the request never got a real answer from our server: fetch itself failed (shown in
+ * browsers as "NetworkError…" / "Failed to fetch"), the attempt timed out, the host answered with
+ * a gateway error, or the error page came from the host's proxy (e.g. Cloudflare 52x) instead of
+ * the API.
  */
 export const isServerUnavailable = (err: unknown) =>
   err instanceof TypeError ||
   err instanceof ServerTimeoutError ||
-  (err instanceof ApiError && WAKING_STATUSES.includes(err.status));
+  (err instanceof ApiError && (!err.fromApi || WAKING_STATUSES.includes(err.status)));
 
 type RetryOptions = {
   attempts?: number;

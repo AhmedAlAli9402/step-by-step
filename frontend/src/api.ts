@@ -56,26 +56,29 @@ export const setAuthUser = (userId: number | null) => {
   currentUserId = userId;
 };
 
-/** An error response from the API; `status` is the HTTP status code. */
+/**
+ * An error response; `status` is the HTTP status code. `fromApi` is false when the body was not
+ * our API's JSON error, i.e. the answer came from the host's proxy rather than the server.
+ */
 export class ApiError extends Error {
   status: number;
+  fromApi: boolean;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, fromApi = true) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.fromApi = fromApi;
   }
 }
 
 async function parseJSON<T>(response: Response): Promise<T> {
   if (!response.ok) {
-    const errorBody = await response
-      .json()
-      .catch(() => ({ error: "Request failed" }));
-    throw new ApiError(
-      typeof errorBody.error === "string" ? errorBody.error : "Request failed",
-      response.status
-    );
+    const errorBody: { error?: unknown } = await response.json().catch(() => ({}));
+    if (typeof errorBody.error === "string") {
+      throw new ApiError(errorBody.error, response.status);
+    }
+    throw new ApiError(`Request failed (HTTP ${response.status})`, response.status, false);
   }
   return response.json() as Promise<T>;
 }

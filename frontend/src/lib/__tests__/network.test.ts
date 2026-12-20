@@ -1,4 +1,4 @@
-import { API_URL, ApiError } from "../../api";
+import { API_URL, ApiError, loginUser } from "../../api";
 import { isServerUnavailable, wakeServer, withWakeRetry } from "../network";
 
 const noSleep = () => Promise.resolve();
@@ -9,6 +9,12 @@ describe("isServerUnavailable", () => {
     expect(isServerUnavailable(new ApiError("Request failed", 502))).toBe(true);
     expect(isServerUnavailable(new ApiError("Request failed", 503))).toBe(true);
     expect(isServerUnavailable(new ApiError("Request failed", 504))).toBe(true);
+  });
+
+  it("treats error pages that did not come from our API (e.g. the host's proxy) as unavailable", () => {
+    expect(isServerUnavailable(new ApiError("Request failed (HTTP 521)", 521, false))).toBe(true);
+    expect(isServerUnavailable(new ApiError("Request failed (HTTP 404)", 404, false))).toBe(true);
+    expect(isServerUnavailable(new ApiError("Request failed (HTTP 429)", 429, false))).toBe(true);
   });
 
   it("does not treat real answers from the server as unavailable", () => {
@@ -74,5 +80,36 @@ describe("wakeServer", () => {
     const fetchImpl = jest.fn().mockRejectedValue(new TypeError("offline"));
     await expect(wakeServer(fetchImpl)).resolves.toBeUndefined();
     expect(fetchImpl).toHaveBeenCalledWith(`${API_URL}/stats`);
+  });
+});
+
+describe("API error responses", () => {
+  const originalFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  const respond = (status: number, body: string, contentType: string) => {
+    global.fetch = jest.fn().mockResolvedValue(
+      new Response(body, { status, headers: { "Content-Type": contentType } })
+    ) as unknown as typeof fetch;
+  };
+
+  it("keeps the API's own error message and marks it as coming from the API", async () => {
+    respond(401, JSON.stringify({ error: "invalid username or password" }), "application/json");
+    const err = await loginUser("a", "b").catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.message).toBe("invalid username or password");
+    expect(err.fromApi).toBe(true);
+    expect(isServerUnavailable(err)).toBe(false);
+  });
+
+  it("marks a non-JSON error page as not from the API and names the status", async () => {
+    respond(521, "<html>Web server is down</html>", "text/html");
+    const err = await loginUser("a", "b").catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.message).toBe("Request failed (HTTP 521)");
+    expect(err.fromApi).toBe(false);
+    expect(isServerUnavailable(err)).toBe(true);
   });
 });
