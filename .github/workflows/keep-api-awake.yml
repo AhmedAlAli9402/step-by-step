@@ -1,0 +1,29 @@
+# Pings the API every 10 minutes so the Render free instance never sleeps.
+# Render puts a free service to sleep after 15 minutes without traffic, and waking
+# it takes 1-4 minutes, which makes the first login slow or fail.
+# One always-on free service uses ~744 of Render's 750 free hours a month.
+name: Keep API awake
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - name: Ping /stats
+        run: |
+          # If the server was asleep anyway, keep trying for up to ~5 minutes while it wakes.
+          for attempt in $(seq 1 10); do
+            if curl -fsS --max-time 30 -o /dev/null -w "HTTP %{http_code} in %{time_total}s\n" \
+                "https://step-by-step-4pic.onrender.com/stats"; then
+              exit 0
+            fi
+            echo "Attempt $attempt got no answer; retrying..."
+            sleep 5
+          done
+          echo "API did not answer within ~5 minutes"
+          exit 1
