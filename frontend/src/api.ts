@@ -1,5 +1,8 @@
 console.log(">>> API file loaded. URL =", process.env.EXPO_PUBLIC_API_URL);
 
+/** Day tasks score one day; month and year tasks score a whole month or year, like a day. */
+export type TaskPeriod = "day" | "month" | "year";
+
 export type Todo = {
   id: number;
   title: string;
@@ -9,6 +12,7 @@ export type Todo = {
   scoreMax: number;
   weeklyGroup?: string;
   userId?: number;
+  period?: TaskPeriod;
 };
 
 export type UpdateTodoPayload = {
@@ -27,8 +31,22 @@ export type DailyResultStats = {
   delta: number;
 };
 
+/** A month or year scored like a day. Once settled, its delta lands on `settlesOn`. */
+export type PeriodResult = {
+  period: "month" | "year";
+  start: string;
+  settlesOn: string;
+  totalScore: number;
+  totalMax: number;
+  percent: number;
+  delta: number;
+  settled: boolean;
+};
+
 export type StatsResponse = {
   dailyResults: Record<string, DailyResultStats>;
+  /** Missing from servers that predate month and year goals. */
+  periodResults?: PeriodResult[];
   overallScore: number;
 };
 
@@ -91,8 +109,9 @@ const withAuth = (headers: Record<string, string> = {}) => {
   return next;
 };
 
-export async function fetchTodos(date: string): Promise<Todo[]> {
-  const query = date ? `?date=${encodeURIComponent(date)}` : "";
+export async function fetchTodos(date: string, period: TaskPeriod = "day"): Promise<Todo[]> {
+  const params = [date ? `date=${encodeURIComponent(date)}` : "", period !== "day" ? `period=${period}` : ""].filter(Boolean);
+  const query = params.length ? `?${params.join("&")}` : "";
   const response = await fetch(`${API_URL}/todos${query}`, {
     headers: withAuth()
   });
@@ -105,7 +124,8 @@ export async function createTodo(
   dueDate: string,
   score: number,
   scoreMax: number,
-  weeklyGroup?: string
+  weeklyGroup?: string,
+  period: TaskPeriod = "day"
 ): Promise<Todo> {
   const response = await fetch(`${API_URL}/todos`, {
     method: "POST",
@@ -113,7 +133,7 @@ export async function createTodo(
       "Content-Type": "application/json",
       ...withAuth()
     },
-    body: JSON.stringify({ title, dueDate, score, scoreMax, weeklyGroup })
+    body: JSON.stringify({ title, dueDate, score, scoreMax, weeklyGroup, period })
   });
   return parseJSON<Todo>(response);
 }

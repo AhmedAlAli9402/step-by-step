@@ -7,10 +7,10 @@ import {
   State
 } from "react-native-gesture-handler";
 import Svg, { Line, Rect, Text as SvgText } from "react-native-svg";
-import { formatShortDate, parseISODate } from "../lib/dates";
+import { formatPeriodLabel, formatShortDate, parseISODate } from "../lib/dates";
 import { CandlePoint, chartBounds, Period } from "../lib/series";
 import { makeStyles, useTheme } from "../theme/ThemeContext";
-import { FONTS } from "../theme/tokens";
+import { Colors, FONTS } from "../theme/tokens";
 import { AppText } from "./AppText";
 
 const AXIS_W = 44;
@@ -34,6 +34,20 @@ const useStyles = makeStyles((c) => ({
 
 const monthLabel = (iso: string, long: boolean) =>
   parseISODate(iso).toLocaleDateString(undefined, long ? { month: "long", year: "numeric" } : { month: "short" });
+
+/** Fill for a goal gap: lighter (month) or deeper (year) shades of up and down. */
+const gapColor = (p: CandlePoint, c: Colors) =>
+  p.gap?.period === "year" ? (p.close >= p.open ? c.yearUp : c.yearDown) : p.close >= p.open ? c.monthUp : c.monthDown;
+
+/** Black or white, whichever reads better on `hex`. */
+const inkOn = (hex: string) => {
+  const n = parseInt(hex.slice(1), 16);
+  const lum = (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+  return lum > 0.55 ? "#06140C" : "#FFFFFF";
+};
+
+/** "December 2026 goal" or "2026 goal". */
+export const gapTitle = (p: CandlePoint) => (p.gap ? `${formatPeriodLabel(p.gap.start, p.gap.period)} goal` : "");
 
 /** Axis label (short) or tooltip title (long) for a candle. */
 export function candleLabel(p: CandlePoint, period: Period, long = false) {
@@ -161,7 +175,7 @@ export function CandlestickChart({ series, height = 200, period = "daily", onOpe
   ).filter((i) => i >= 0 && i < n);
 
   const onTap = (i: number) => {
-    if (selected === i && onOpenDay) {
+    if (selected === i && onOpenDay && !series[i].gap) {
       onOpenDay(series[i].date);
       return;
     }
@@ -201,11 +215,37 @@ export function CandlestickChart({ series, height = 200, period = "daily", onOpe
                 {series.slice(renderFrom, renderTo + 1).map((p, k) => {
                   const i = renderFrom + k;
                   const cx = slot * i + slot / 2;
-                  const color = !p.hasData ? colors.muted : p.close >= p.open ? colors.up : colors.down;
                   const top = Math.min(y(p.open), y(p.close));
                   const h = Math.max(2, Math.abs(y(p.open) - y(p.close)));
+                  const hit = (
+                    <Rect x={slot * i} y={0} width={slot} height={bottom} fill="transparent" onPress={() => onTap(i)} />
+                  );
+                  if (p.gap) {
+                    // A goal result: an outlined, see-through bar with an M or Y tag, so it reads as
+                    // a jump between candles rather than a day.
+                    const gc = gapColor(p, colors);
+                    const up = p.close >= p.open;
+                    // Tag above a rise and below a drop, flipped if it would leave the plot.
+                    const below = top + h + 3;
+                    const above = top - 16;
+                    const tagY = up ? (above < 0 ? below : above) : below + 13 > bottom ? above : below;
+                    return (
+                      <React.Fragment key={`${p.gap.period}-${p.date}`}>
+                        {i === selected && (
+                          <Rect x={slot * i} y={0} width={slot} height={bottom} fill={colors.ink} fillOpacity={0.06} />
+                        )}
+                        <Rect x={cx - bodyW / 2} y={top} width={bodyW} height={h} rx={2} fill={gc} fillOpacity={0.28} stroke={gc} strokeWidth={1.5} />
+                        <Rect x={cx - 7} y={tagY} width={14} height={13} rx={3} fill={gc} />
+                        <SvgText x={cx} y={tagY + 9.5} textAnchor="middle" fontSize={9} fontFamily={FONTS.bold} fill={inkOn(gc)}>
+                          {p.gap.period === "year" ? "Y" : "M"}
+                        </SvgText>
+                        {hit}
+                      </React.Fragment>
+                    );
+                  }
+                  const color = !p.hasData ? colors.muted : p.close >= p.open ? colors.up : colors.down;
                   return (
-                    <React.Fragment key={p.date}>
+                    <React.Fragment key={`d-${p.date}`}>
                       {p.isToday && (
                         <Line x1={cx} x2={cx} y1={TOP - 6} y2={bottom} stroke={colors.ink} strokeOpacity={0.25} />
                       )}
@@ -214,14 +254,7 @@ export function CandlestickChart({ series, height = 200, period = "daily", onOpe
                       )}
                       <Line x1={cx} x2={cx} y1={y(p.high)} y2={y(p.low)} stroke={color} strokeWidth={1.5} />
                       <Rect x={cx - bodyW / 2} y={top} width={bodyW} height={h} rx={2} fill={color} />
-                      <Rect
-                        x={slot * i}
-                        y={0}
-                        width={slot}
-                        height={bottom}
-                        fill="transparent"
-                        onPress={() => onTap(i)}
-                      />
+                      {hit}
                     </React.Fragment>
                   );
                 })}
@@ -269,16 +302,17 @@ export function CandlestickChart({ series, height = 200, period = "daily", onOpe
             { left: Math.min(Math.max(slot * selected - offset - 60, 0), Math.max(viewportW - 170, 0)) }
           ]}
         >
-          <AppText variant="label" color="bg">{candleLabel(sel, period, true)}</AppText>
+          <AppText variant="label" color="bg">{sel.gap ? gapTitle(sel) : candleLabel(sel, period, true)}</AppText>
           <AppText variant="caption" color="bg">
             {sel.hasData && selPct !== null
-              ? `${sel.dayScore ?? 0} / ${sel.dayMax ?? 0} pts · ${selPct >= 0 ? "+" : ""}${selPct.toFixed(1)}%`
+              ? `${sel.dayScore ?? 0} / ${sel.dayMax ?? 0} pts${sel.gap ? ` · ${Math.round((sel.percent ?? 0) * 100)}% reached` : ""} · ${selPct >= 0 ? "+" : ""}${selPct.toFixed(1)}%`
               : "No scored tasks"}
           </AppText>
           <AppText variant="caption" color="bg">
             {sel.open.toFixed(2)} → {sel.close.toFixed(2)}
+            {sel.gap ? ` · ${formatShortDate(sel.date)}` : ""}
           </AppText>
-          {onOpenDay && <AppText variant="caption" color="bg">Tap again to open</AppText>}
+          {onOpenDay && !sel.gap && <AppText variant="caption" color="bg">Tap again to open</AppText>}
         </View>
       )}
     </View>

@@ -50,11 +50,15 @@ const useStyles = makeStyles((c) => ({
 type Props = {
   visible: boolean;
   dateLabel: string;
+  /** Sheet title, e.g. "New task" or "New month goal". */
+  heading?: string;
+  /** Weekly repeat only makes sense for day tasks. */
+  allowRepeat?: boolean;
   onClose: () => void;
   onSubmit: (task: NewTask) => Promise<boolean>;
 };
 
-export function AddTaskSheet({ visible, dateLabel, onClose, onSubmit }: Props) {
+export function AddTaskSheet({ visible, dateLabel, heading = "New task", allowRepeat = true, onClose, onSubmit }: Props) {
   const s = useStyles();
   const { colors } = useTheme();
   const [title, setTitle] = useState("");
@@ -79,12 +83,12 @@ export function AddTaskSheet({ visible, dateLabel, onClose, onSubmit }: Props) {
       setError("Give the task a title.");
       return;
     }
-    if (weekly && days.length === 0) {
+    if (allowRepeat && weekly && days.length === 0) {
       setError("Select at least one day for the weekly task.");
       return;
     }
     setBusy(true);
-    const ok = await onSubmit({ title: title.trim(), scoreMax: max, weeklyDays: weekly ? days : null });
+    const ok = await onSubmit({ title: title.trim(), scoreMax: max, weeklyDays: allowRepeat && weekly ? days : null });
     setBusy(false);
     if (ok) onClose();
   };
@@ -96,7 +100,7 @@ export function AddTaskSheet({ visible, dateLabel, onClose, onSubmit }: Props) {
           <Pressable style={s.sheet} onPress={() => {}}>
             <View style={s.header}>
               <View>
-                <AppText variant="h2">New task</AppText>
+                <AppText variant="h2">{heading}</AppText>
                 <AppText variant="caption" color="muted">{dateLabel}</AppText>
               </View>
               <IconButton icon="x" label="Close" onPress={onClose} />
@@ -122,6 +126,7 @@ export function AddTaskSheet({ visible, dateLabel, onClose, onSubmit }: Props) {
                 <IconButton icon="plus" label="Increase max score" onPress={() => setMax((m) => Math.min(10, m + 1))} />
               </View>
             </View>
+            {allowRepeat && (
             <View style={s.row}>
               <AppText variant="label">Repeat weekly</AppText>
               <Switch
@@ -131,7 +136,8 @@ export function AddTaskSheet({ visible, dateLabel, onClose, onSubmit }: Props) {
                 accessibilityLabel="Repeat weekly"
               />
             </View>
-            {weekly && (
+            )}
+            {allowRepeat && weekly && (
               <View style={s.chips}>
                 {WEEKDAY_LABELS.map((label, i) => {
                   const on = days.includes(i);
@@ -156,7 +162,7 @@ export function AddTaskSheet({ visible, dateLabel, onClose, onSubmit }: Props) {
               disabled={busy}
               style={[s.submit, busy && { opacity: 0.6 }]}
             >
-              <AppText variant="h3" color="accentInk">{busy ? "Adding…" : "Add task"}</AppText>
+              <AppText variant="h3" color="accentInk">{busy ? "Adding…" : allowRepeat ? "Add task" : "Add goal"}</AppText>
             </Pressable>
           </Pressable>
         </Pressable>

@@ -1,4 +1,7 @@
 import {
+  formatPeriodLabel,
+  nextPeriodStartISO,
+  periodStartISO,
   addDays,
   buildCalendarDays,
   diffDays,
@@ -54,5 +57,19 @@ describe("dates", () => {
 
   it("formats short dates", () => {
     expect(formatShortDate("2026-12-06")).toMatch(/Dec/);
+  });
+});
+
+describe("goal periods", () => {
+  it("finds the start of the month or year", () => {
+    expect(periodStartISO("2026-12-17", "month")).toBe("2026-12-01");
+    expect(periodStartISO("2026-12-17", "year")).toBe("2026-01-01");
+  });
+  it("finds the day a period's result lands on", () => {
+    expect(nextPeriodStartISO("2026-12-01", "month")).toBe("2027-01-01");
+    expect(nextPeriodStartISO("2026-01-01", "year")).toBe("2027-01-01");
+  });
+  it("labels a year goal by its year", () => {
+    expect(formatPeriodLabel("2026-01-01", "year")).toBe("2026");
   });
 });

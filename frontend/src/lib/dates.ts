@@ -79,5 +79,21 @@ export const isDatePast = (iso: string, now: Date = new Date()) => {
   return parseISODate(iso).getTime() < todayStart.getTime();
 };
 
+/** First day of the month or year containing `iso`, as an ISO date. */
+export const periodStartISO = (iso: string, period: "month" | "year") => {
+  const d = parseISODate(iso);
+  return formatDate(new Date(d.getFullYear(), period === "month" ? d.getMonth() : 0, 1));
+};
+
+/** First day of the next month or year after the one starting on `startIso`. */
+export const nextPeriodStartISO = (startIso: string, period: "month" | "year") => {
+  const d = parseISODate(startIso);
+  return formatDate(period === "month" ? new Date(d.getFullYear(), d.getMonth() + 1, 1) : new Date(d.getFullYear() + 1, 0, 1));
+};
+
+/** "December 2026" for a month goal, "2026" for a year goal. */
+export const formatPeriodLabel = (startIso: string, period: "month" | "year") =>
+  period === "month" ? formatMonthYear(parseISODate(startIso)) : String(parseISODate(startIso).getFullYear());
+
 export const generateWeeklyGroup = () =>
   `grp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;

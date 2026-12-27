@@ -27,7 +27,7 @@ export const getScoreStatusMessage = (score: number, scoreMax: number) => {
   const base = getBaseTarget(scoreMax);
   if (capped < base) {
     const remaining = base - capped;
-    return `Keep going—${remaining} more point${remaining === 1 ? "" : "s"} to hit today's goal.`;
+    return `Keep going—${remaining} more point${remaining === 1 ? "" : "s"} to hit the goal.`;
   }
   const bonusCapacity = Math.max(0, scoreMax - base);
   if (bonusCapacity === 0) {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { createTodo, deleteTodo, fetchTodos, Todo, updateTodo } from "../api";
+import { createTodo, deleteTodo, fetchTodos, TaskPeriod, Todo, updateTodo } from "../api";
 import { addDays, formatDate, generateWeeklyGroup, parseISODate, startOfWeek } from "../lib/dates";
 import { getBaseTarget } from "../lib/scoring";
 
@@ -7,7 +7,8 @@ export type NewTask = { title: string; scoreMax: number; weeklyDays: number[] | 
 
 const message = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
 
-export function useTodos(date: string, ready: boolean, sessionKey: number, onChanged: () => void) {
+/** Tasks for one day, or goals for one month or year (`date` is then the period's first day). */
+export function useTodos(date: string, period: TaskPeriod, ready: boolean, sessionKey: number, onChanged: () => void) {
   const [todos, setTodos] = useState<Todo[]>([]);
   const [drafts, setDrafts] = useState<Record<number, number>>({});
   const [loading, setLoading] = useState(false);
@@ -19,7 +20,7 @@ export function useTodos(date: string, ready: boolean, sessionKey: number, onCha
       if (opts.spinner !== false) setLoading(true);
       try {
         setError(null);
-        const data = await fetchTodos(date);
+        const data = await fetchTodos(date, period);
         setTodos(Array.isArray(data) ? data : []);
         setDrafts({});
       } catch (err) {
@@ -29,7 +30,7 @@ export function useTodos(date: string, ready: boolean, sessionKey: number, onCha
         setRefreshing(false);
       }
     },
-    [date]
+    [date, period]
   );
 
   useEffect(() => {
@@ -50,7 +51,7 @@ export function useTodos(date: string, ready: boolean, sessionKey: number, onCha
     async (task: NewTask): Promise<boolean> => {
       try {
         setError(null);
-        if (task.weeklyDays && task.weeklyDays.length > 0) {
+        if (period === "day" && task.weeklyDays && task.weeklyDays.length > 0) {
           const selected = parseISODate(date);
           const weekStart = startOfWeek(selected);
           const groupId = generateWeeklyGroup();
@@ -61,7 +62,7 @@ export function useTodos(date: string, ready: boolean, sessionKey: number, onCha
           }
           await load({ spinner: false });
         } else {
-          const created = await createTodo(task.title, date, 0, task.scoreMax);
+          const created = await createTodo(task.title, date, 0, task.scoreMax, undefined, period);
           setTodos((cur) => [created, ...cur]);
         }
         onChanged();
@@ -71,7 +72,7 @@ export function useTodos(date: string, ready: boolean, sessionKey: number, onCha
         return false;
       }
     },
-    [date, load, onChanged]
+    [date, period, load, onChanged]
   );
 
   const toggle = useCallback(async (todo: Todo) => {

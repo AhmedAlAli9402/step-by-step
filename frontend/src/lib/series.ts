@@ -1,4 +1,4 @@
-import type { DailyResultStats } from "../api";
+import type { DailyResultStats, PeriodResult } from "../api";
 import { addDays, diffDays, formatDate, parseISODate, startOfWeek } from "./dates";
 
 export type CandlePoint = {
@@ -15,7 +15,11 @@ export type CandlePoint = {
   delta?: number;
   /** Last day covered by this candle (set on weekly/monthly candles). */
   endDate?: string;
+  /** Set on a month or year goal result: a gap on the day it lands, not a day candle. */
+  gap?: { period: "month" | "year"; start: string };
 };
+
+const isDay = (p: CandlePoint) => !p.gap;
 
 export type Period = "daily" | "weekly" | "monthly";
 export const PERIODS: Period[] = ["daily", "weekly", "monthly"];
@@ -39,9 +43,19 @@ export type ProgressStats = {
 
 export function buildCandleSeries(
   dailyResults: Record<string, DailyResultStats>,
-  today: string
+  today: string,
+  periodResults: PeriodResult[] = []
 ): CandlePoint[] {
-  const keys = Object.keys(dailyResults).sort();
+  // Settled month and year results, grouped by the day they land on, month before year.
+  const gapsByDate = new Map<string, PeriodResult[]>();
+  for (const g of periodResults) {
+    if (!g.settled || g.settlesOn > today) continue;
+    gapsByDate.set(g.settlesOn, [...(gapsByDate.get(g.settlesOn) ?? []), g]);
+  }
+  for (const list of gapsByDate.values()) {
+    list.sort((a, b) => (a.period === b.period ? 0 : a.period === "month" ? -1 : 1));
+  }
+  const keys = [...Object.keys(dailyResults), ...gapsByDate.keys()].sort();
   if (keys.length === 0) {
     return [];
   }
@@ -51,6 +65,25 @@ export function buildCandleSeries(
   let rolling = 1;
   for (let i = 0; i < span; i++) {
     const date = formatDate(addDays(start, i));
+    for (const g of gapsByDate.get(date) ?? []) {
+      const open = rolling;
+      const close = Math.max(0, open * (1 + g.delta));
+      out.push({
+        date,
+        open,
+        close,
+        high: Math.max(open, close),
+        low: Math.min(open, close),
+        hasData: true,
+        isToday: false,
+        dayScore: g.totalScore,
+        dayMax: g.totalMax,
+        percent: g.percent,
+        delta: g.delta,
+        gap: { period: g.period, start: g.start }
+      });
+      rolling = close;
+    }
     const point = dailyResults[date];
     const open = rolling;
     if (point) {
@@ -76,12 +109,17 @@ export function buildCandleSeries(
   return out;
 }
 
+/** The last `days` days of the series, with any goal gaps that land inside them. */
 export function sliceRange(series: CandlePoint[], range: RangeKey): CandlePoint[] {
   const days = RANGE_DAYS[range];
-  return days === null ? series : series.slice(-days);
+  if (days === null) return series;
+  const dayPoints = series.filter(isDay);
+  const first = dayPoints[Math.max(0, dayPoints.length - days)];
+  return first ? series.filter((p) => p.date >= first.date) : series;
 }
 
-export function computeProgressStats(series: CandlePoint[]): ProgressStats {
+export function computeProgressStats(all: CandlePoint[]): ProgressStats {
+  const series = all.filter(isDay);
   let streak = 0;
   for (let i = series.length - 1; i >= 0; i--) {
     const p = series[i];
@@ -120,6 +158,12 @@ export function aggregateSeries(series: CandlePoint[], period: Period): CandlePo
   const out: CandlePoint[] = [];
   let key: string | null = null;
   for (const p of series) {
+    // A goal gap stays its own point and starts a fresh candle after it.
+    if (p.gap) {
+      out.push({ ...p });
+      key = null;
+      continue;
+    }
     const k = periodKey(p.date, period);
     const cur = out[out.length - 1];
     if (k !== key || !cur) {
@@ -139,6 +183,7 @@ export function aggregateSeries(series: CandlePoint[], period: Period): CandlePo
     }
   }
   for (const c of out) {
+    if (c.gap) continue;
     c.percent = c.hasData && c.dayMax ? (c.dayScore ?? 0) / c.dayMax : undefined;
     c.delta = c.hasData && c.open > 0 ? c.close / c.open - 1 : undefined;
   }
