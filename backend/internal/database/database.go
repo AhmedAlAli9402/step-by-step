@@ -33,6 +33,9 @@ ALTER TABLE todos
 ALTER TABLE todos
 	ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
 
+ALTER TABLE todos
+	ADD COLUMN IF NOT EXISTS period TEXT NOT NULL DEFAULT 'day';
+
 CREATE INDEX IF NOT EXISTS idx_todos_user_date ON todos(user_id, due_date);
 
 CREATE INDEX IF NOT EXISTS idx_todos_due_date ON todos(due_date);

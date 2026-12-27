@@ -36,6 +36,9 @@ type Todo struct {
 	ScoreMax    int    `json:"scoreMax"`
 	WeeklyGroup string `json:"weeklyGroup,omitempty"`
 	UserID      *int64 `json:"userId,omitempty"`
+	// Period is "day", "month" or "year". Month and year tasks are dated on the first day of
+	// their period and are scored on their own, like a day.
+	Period string `json:"period"`
 }
 
 type DailyResult struct {
@@ -43,6 +46,102 @@ type DailyResult struct {
 	TotalMax   int     `json:"totalMax"`
 	Percent    float64 `json:"percent"`
 	Delta      float64 `json:"delta"`
+}
+
+const (
+	periodDay   = "day"
+	periodMonth = "month"
+	periodYear  = "year"
+)
+
+// PeriodTotal is the summed score of one month's or one year's tasks.
+type PeriodTotal struct {
+	Period     string
+	Start      time.Time
+	TotalScore int
+	TotalMax   int
+}
+
+// PeriodResult is a month or year scored like a day. Once the period has ended it is settled:
+// its delta moves the overall score on SettlesOn, the first day of the next period.
+type PeriodResult struct {
+	Period     string  `json:"period"`
+	Start      string  `json:"start"`
+	SettlesOn  string  `json:"settlesOn"`
+	TotalScore int     `json:"totalScore"`
+	TotalMax   int     `json:"totalMax"`
+	Percent    float64 `json:"percent"`
+	Delta      float64 `json:"delta"`
+	Settled    bool    `json:"settled"`
+}
+
+// parsePeriod accepts "", "day", "month" or "year"; empty means day.
+func parsePeriod(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", periodDay:
+		return periodDay, nil
+	case periodMonth:
+		return periodMonth, nil
+	case periodYear:
+		return periodYear, nil
+	}
+	return "", fmt.Errorf("invalid period %q, use day, month or year", raw)
+}
+
+// periodStart is the date a task of this period is stored on: the day itself, the 1st of the
+// month, or 1 January.
+func periodStart(period string, date time.Time) time.Time {
+	d := normalizedDate(date)
+	switch period {
+	case periodMonth:
+		return time.Date(d.Year(), d.Month(), 1, 0, 0, 0, 0, time.UTC)
+	case periodYear:
+		return time.Date(d.Year(), time.January, 1, 0, 0, 0, 0, time.UTC)
+	}
+	return d
+}
+
+// nextPeriodStart is the first day after the period that starts on start.
+func nextPeriodStart(period string, start time.Time) time.Time {
+	if period == periodYear {
+		return start.AddDate(1, 0, 0)
+	}
+	return start.AddDate(0, 1, 0)
+}
+
+// buildPeriodResults scores each month and year like a day and returns the factor that the
+// settled ones (whose period ended before today) apply to the overall score.
+func buildPeriodResults(totals []PeriodTotal, today time.Time) ([]PeriodResult, float64) {
+	results := make([]PeriodResult, 0, len(totals))
+	factor := 1.0
+	for _, t := range totals {
+		if t.TotalMax <= 0 {
+			continue
+		}
+		settlesOn := nextPeriodStart(t.Period, t.Start)
+		percent := float64(t.TotalScore) / float64(t.TotalMax)
+		res := PeriodResult{
+			Period:     t.Period,
+			Start:      t.Start.Format(dateLayout),
+			SettlesOn:  settlesOn.Format(dateLayout),
+			TotalScore: t.TotalScore,
+			TotalMax:   t.TotalMax,
+			Percent:    percent,
+			Delta:      dayContribution(percent),
+			Settled:    !settlesOn.After(today),
+		}
+		if res.Settled {
+			factor *= 1 + res.Delta
+		}
+		results = append(results, res)
+	}
+	sort.Slice(results, func(i, j int) bool {
+		if results[i].SettlesOn != results[j].SettlesOn {
+			return results[i].SettlesOn < results[j].SettlesOn
+		}
+		return results[i].Period == periodMonth && results[j].Period != periodMonth
+	})
+	return results, factor
 }
 
 type User struct {
@@ -59,13 +158,14 @@ func loadEnv() {
 }
 
 type todoStore interface {
-	List(ctx context.Context, day *time.Time, userID *int64) ([]Todo, error)
-	Create(ctx context.Context, title string, dueDate time.Time, score, scoreMax int, weeklyGroup string, userID *int64) (Todo, error)
+	List(ctx context.Context, day *time.Time, period string, userID *int64) ([]Todo, error)
+	Create(ctx context.Context, title string, dueDate time.Time, score, scoreMax int, weeklyGroup, period string, userID *int64) (Todo, error)
 	Get(ctx context.Context, id int64, userID *int64) (Todo, error)
 	Update(ctx context.Context, id int64, title *string, completed *bool, dueDate *time.Time, score *int, scoreMax *int, userID *int64) (Todo, error)
 	Delete(ctx context.Context, id int64, userID *int64) error
 	RecalculateDailyResult(ctx context.Context, date time.Time, userID *int64) error
 	ListDailyResults(ctx context.Context, userID *int64) (map[string]DailyResult, float64, error)
+	ListPeriodTotals(ctx context.Context, userID *int64) ([]PeriodTotal, error)
 	DeleteWeeklyFrom(ctx context.Context, group string, from time.Time, userID *int64) error
 	CreateUser(ctx context.Context, username, password string) (User, error)
 	AuthenticateUser(ctx context.Context, username, password string) (User, error)
@@ -80,11 +180,11 @@ func newSQLStore(db *sql.DB) *sqlStore {
 	return &sqlStore{db: db}
 }
 
-func (s *sqlStore) List(ctx context.Context, day *time.Time, userID *int64) ([]Todo, error) {
-	const base = `SELECT id, title, completed, due_date, score, score_max, COALESCE(weekly_group_id, ''), user_id FROM todos`
+func (s *sqlStore) List(ctx context.Context, day *time.Time, period string, userID *int64) ([]Todo, error) {
+	const base = `SELECT id, title, completed, due_date, score, score_max, COALESCE(weekly_group_id, ''), user_id, period FROM todos`
 
-	clauses := []string{}
-	args := []any{}
+	clauses := []string{"period = $1"}
+	args := []any{period}
 	if day != nil {
 		clauses = append(clauses, fmt.Sprintf("due_date = $%d", len(args)+1))
 		args = append(args, day.Format(dateLayout))
@@ -115,7 +215,7 @@ func (s *sqlStore) List(ctx context.Context, day *time.Time, userID *int64) ([]T
 			due    time.Time
 			userID sql.NullInt64
 		)
-		if err := rows.Scan(&todo.ID, &todo.Title, &todo.Completed, &due, &todo.Score, &todo.ScoreMax, &todo.WeeklyGroup, &userID); err != nil {
+		if err := rows.Scan(&todo.ID, &todo.Title, &todo.Completed, &due, &todo.Score, &todo.ScoreMax, &todo.WeeklyGroup, &userID, &todo.Period); err != nil {
 			return nil, err
 		}
 		if userID.Valid {
@@ -131,7 +231,7 @@ func (s *sqlStore) List(ctx context.Context, day *time.Time, userID *int64) ([]T
 	return todos, nil
 }
 
-func (s *sqlStore) Create(ctx context.Context, title string, dueDate time.Time, score, scoreMax int, weeklyGroup string, userID *int64) (Todo, error) {
+func (s *sqlStore) Create(ctx context.Context, title string, dueDate time.Time, score, scoreMax int, weeklyGroup, period string, userID *int64) (Todo, error) {
 	var (
 		todo    Todo
 		due     time.Time
@@ -143,14 +243,15 @@ func (s *sqlStore) Create(ctx context.Context, title string, dueDate time.Time, 
 	}
 	err := s.db.QueryRowContext(
 		ctx,
-		`INSERT INTO todos (title, completed, due_date, score, score_max, weekly_group_id, user_id) VALUES ($1, false, $2, $3, $4, NULLIF($5, ''), $6) RETURNING id, title, completed, due_date, score, score_max, COALESCE(weekly_group_id, ''), user_id`,
+		`INSERT INTO todos (title, completed, due_date, score, score_max, weekly_group_id, user_id, period) VALUES ($1, false, $2, $3, $4, NULLIF($5, ''), $6, $7) RETURNING id, title, completed, due_date, score, score_max, COALESCE(weekly_group_id, ''), user_id, period`,
 		title,
 		dueDate,
 		score,
 		scoreMax,
 		weeklyGroup,
 		userArg,
-	).Scan(&todo.ID, &todo.Title, &todo.Completed, &due, &todo.Score, &todo.ScoreMax, &todo.WeeklyGroup, &userVal)
+		period,
+	).Scan(&todo.ID, &todo.Title, &todo.Completed, &due, &todo.Score, &todo.ScoreMax, &todo.WeeklyGroup, &userVal, &todo.Period)
 	if err != nil {
 		return Todo{}, err
 	}
@@ -168,7 +269,7 @@ func (s *sqlStore) Get(ctx context.Context, id int64, userID *int64) (Todo, erro
 		due     time.Time
 		userVal sql.NullInt64
 	)
-	query := `SELECT id, title, completed, due_date, score, score_max, COALESCE(weekly_group_id, ''), user_id FROM todos WHERE id = $1`
+	query := `SELECT id, title, completed, due_date, score, score_max, COALESCE(weekly_group_id, ''), user_id, period FROM todos WHERE id = $1`
 	args := []any{id}
 	if userID != nil {
 		query += " AND user_id = $2"
@@ -176,7 +277,7 @@ func (s *sqlStore) Get(ctx context.Context, id int64, userID *int64) (Todo, erro
 	} else {
 		query += " AND user_id IS NULL"
 	}
-	err := s.db.QueryRowContext(ctx, query, args...).Scan(&todo.ID, &todo.Title, &todo.Completed, &due, &todo.Score, &todo.ScoreMax, &todo.WeeklyGroup, &userVal)
+	err := s.db.QueryRowContext(ctx, query, args...).Scan(&todo.ID, &todo.Title, &todo.Completed, &due, &todo.Score, &todo.ScoreMax, &todo.WeeklyGroup, &userVal, &todo.Period)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Todo{}, errNotFound
 	}
@@ -237,12 +338,12 @@ func (s *sqlStore) Update(ctx context.Context, id int64, title *string, complete
 	} else {
 		query += " AND user_id IS NULL"
 	}
-	query += ` RETURNING id, title, completed, due_date, score, score_max, COALESCE(weekly_group_id, ''), user_id`
+	query += ` RETURNING id, title, completed, due_date, score, score_max, COALESCE(weekly_group_id, ''), user_id, period`
 
 	var todo Todo
 	var due time.Time
 	var userVal sql.NullInt64
-	err := s.db.QueryRowContext(ctx, query, args...).Scan(&todo.ID, &todo.Title, &todo.Completed, &due, &todo.Score, &todo.ScoreMax, &todo.WeeklyGroup, &userVal)
+	err := s.db.QueryRowContext(ctx, query, args...).Scan(&todo.ID, &todo.Title, &todo.Completed, &due, &todo.Score, &todo.ScoreMax, &todo.WeeklyGroup, &userVal, &todo.Period)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Todo{}, errNotFound
 	}
@@ -314,14 +415,14 @@ func (s *sqlStore) RecalculateDailyResult(ctx context.Context, date time.Time, u
 	if userID != nil {
 		err = s.db.QueryRowContext(
 			ctx,
-			`SELECT COALESCE(SUM(score), 0), COALESCE(SUM(score_max), 0) FROM todos WHERE due_date = $1 AND user_id = $2`,
+			`SELECT COALESCE(SUM(score), 0), COALESCE(SUM(score_max), 0) FROM todos WHERE due_date = $1 AND user_id = $2 AND period = 'day'`,
 			dateStr,
 			*userID,
 		).Scan(&totalScore, &totalMax)
 	} else {
 		err = s.db.QueryRowContext(
 			ctx,
-			`SELECT COALESCE(SUM(score), 0), COALESCE(SUM(score_max), 0) FROM todos WHERE due_date = $1 AND user_id IS NULL`,
+			`SELECT COALESCE(SUM(score), 0), COALESCE(SUM(score_max), 0) FROM todos WHERE due_date = $1 AND user_id IS NULL AND period = 'day'`,
 			dateStr,
 		).Scan(&totalScore, &totalMax)
 	}
@@ -421,6 +522,33 @@ func (s *sqlStore) ListDailyResults(ctx context.Context, userID *int64) (map[str
 		overall = 0
 	}
 	return results, overall, nil
+}
+
+func (s *sqlStore) ListPeriodTotals(ctx context.Context, userID *int64) ([]PeriodTotal, error) {
+	query := `SELECT period, due_date, COALESCE(SUM(score), 0), COALESCE(SUM(score_max), 0) FROM todos WHERE period IN ('month', 'year')`
+	args := []any{}
+	if userID != nil {
+		query += " AND user_id = $1"
+		args = append(args, *userID)
+	} else {
+		query += " AND user_id IS NULL"
+	}
+	query += " GROUP BY period, due_date ORDER BY due_date"
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var totals []PeriodTotal
+	for rows.Next() {
+		var t PeriodTotal
+		if err := rows.Scan(&t.Period, &t.Start, &t.TotalScore, &t.TotalMax); err != nil {
+			return nil, err
+		}
+		t.Start = normalizedDate(t.Start)
+		totals = append(totals, t)
+	}
+	return totals, rows.Err()
 }
 
 func (s *sqlStore) DeleteWeeklyFrom(ctx context.Context, group string, from time.Time, userID *int64) error {
@@ -548,7 +676,15 @@ func newMemoryStore() *memoryStore {
 	}
 }
 
-func (m *memoryStore) List(ctx context.Context, day *time.Time, userID *int64) ([]Todo, error) {
+// todoPeriod reads a task's period, treating an unset one as a day.
+func todoPeriod(t Todo) string {
+	if t.Period == "" {
+		return periodDay
+	}
+	return t.Period
+}
+
+func (m *memoryStore) List(ctx context.Context, day *time.Time, period string, userID *int64) ([]Todo, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
@@ -559,6 +695,9 @@ func (m *memoryStore) List(ctx context.Context, day *time.Time, userID *int64) (
 				continue
 			}
 		} else if todo.UserID != nil {
+			continue
+		}
+		if todoPeriod(todo) != period {
 			continue
 		}
 		if day != nil {
@@ -578,7 +717,7 @@ func (m *memoryStore) List(ctx context.Context, day *time.Time, userID *int64) (
 	return filtered, nil
 }
 
-func (m *memoryStore) Create(ctx context.Context, title string, dueDate time.Time, score, scoreMax int, weeklyGroup string, userID *int64) (Todo, error) {
+func (m *memoryStore) Create(ctx context.Context, title string, dueDate time.Time, score, scoreMax int, weeklyGroup, period string, userID *int64) (Todo, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.seq++
@@ -590,6 +729,7 @@ func (m *memoryStore) Create(ctx context.Context, title string, dueDate time.Tim
 		ScoreMax:    scoreMax,
 		Completed:   false,
 		WeeklyGroup: weeklyGroup,
+		Period:      period,
 	}
 	if userID != nil {
 		val := *userID
@@ -685,7 +825,7 @@ func (m *memoryStore) RecalculateDailyResult(ctx context.Context, date time.Time
 	totalScore := 0
 	totalMax := 0
 	for _, todo := range m.items {
-		if todo.DueDate != key {
+		if todo.DueDate != key || todoPeriod(todo) != periodDay {
 			continue
 		}
 		if userID != nil {
@@ -741,6 +881,43 @@ func (m *memoryStore) ListDailyResults(ctx context.Context, userID *int64) (map[
 	return results, overall, nil
 }
 
+func (m *memoryStore) ListPeriodTotals(ctx context.Context, userID *int64) ([]PeriodTotal, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	byKey := map[string]*PeriodTotal{}
+	for _, todo := range m.items {
+		period := todoPeriod(todo)
+		if period == periodDay {
+			continue
+		}
+		if userID != nil {
+			if todo.UserID == nil || *todo.UserID != *userID {
+				continue
+			}
+		} else if todo.UserID != nil {
+			continue
+		}
+		start, err := parseStoreDate(todo.DueDate)
+		if err != nil {
+			continue
+		}
+		key := period + ":" + todo.DueDate
+		t, ok := byKey[key]
+		if !ok {
+			t = &PeriodTotal{Period: period, Start: start}
+			byKey[key] = t
+		}
+		t.TotalScore += todo.Score
+		t.TotalMax += todo.ScoreMax
+	}
+	totals := make([]PeriodTotal, 0, len(byKey))
+	for _, t := range byKey {
+		totals = append(totals, *t)
+	}
+	sort.Slice(totals, func(i, j int) bool { return totals[i].Start.Before(totals[j].Start) })
+	return totals, nil
+}
+
 func (m *memoryStore) DeleteWeeklyFrom(ctx context.Context, group string, from time.Time, userID *int64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -784,7 +961,7 @@ func (m *memoryStore) DeleteWeeklyFrom(ctx context.Context, group string, from t
 		totalScore := 0
 		totalMax := 0
 		for _, todo := range m.items {
-			if todo.DueDate == key {
+			if todo.DueDate == key && todoPeriod(todo) == periodDay {
 				if userID != nil {
 					if todo.UserID == nil || *todo.UserID != *userID {
 						continue
@@ -999,7 +1176,16 @@ func (a *app) todoCollectionHandler(w http.ResponseWriter, r *http.Request) {
 			}
 			dayPtr = &day
 		}
-		todos, err := a.store.List(r.Context(), dayPtr, userID)
+		period, err := parsePeriod(r.URL.Query().Get("period"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		if dayPtr != nil {
+			start := periodStart(period, *dayPtr)
+			dayPtr = &start
+		}
+		todos, err := a.store.List(r.Context(), dayPtr, period, userID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err)
 			return
@@ -1012,6 +1198,7 @@ func (a *app) todoCollectionHandler(w http.ResponseWriter, r *http.Request) {
 			Score       int    `json:"score"`
 			ScoreMax    int    `json:"scoreMax"`
 			WeeklyGroup string `json:"weeklyGroup"`
+			Period      string `json:"period"`
 		}
 		if err := decodeJSON(r, &payload); err != nil {
 			writeError(w, http.StatusBadRequest, err)
@@ -1025,12 +1212,22 @@ func (a *app) todoCollectionHandler(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, err)
 			return
 		}
+		period, err := parsePeriod(payload.Period)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
 		dueDate, err := resolveDueDate(payload.DueDate)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err)
 			return
 		}
-		todo, err := a.store.Create(r.Context(), payload.Title, dueDate, payload.Score, payload.ScoreMax, payload.WeeklyGroup, userID)
+		dueDate = periodStart(period, dueDate)
+		weeklyGroup := payload.WeeklyGroup
+		if period != periodDay {
+			weeklyGroup = ""
+		}
+		todo, err := a.store.Create(r.Context(), payload.Title, dueDate, payload.Score, payload.ScoreMax, weeklyGroup, period, userID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err)
 			return
@@ -1060,9 +1257,20 @@ func (a *app) statsHandler(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err)
 			return
 		}
+		totals, err := a.store.ListPeriodTotals(r.Context(), userID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		periodResults, factor := buildPeriodResults(totals, todayUTC())
+		overall *= factor
+		if overall < 0 {
+			overall = 0
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"dailyResults": results,
-			"overallScore": overall,
+			"dailyResults":  results,
+			"periodResults": periodResults,
+			"overallScore":  overall,
 		})
 	default:
 		writeError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
