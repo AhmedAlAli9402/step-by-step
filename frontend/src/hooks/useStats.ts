@@ -25,7 +25,7 @@ export function useStats(ready: boolean, sessionKey: number) {
   }, [ready, sessionKey, reload]);
 
   const today = todayISO();
-  const series = useMemo(() => buildCandleSeries(stats.dailyResults, today), [stats, today]);
+  const series = useMemo(() => buildCandleSeries(stats.dailyResults, today, stats.periodResults), [stats, today]);
 
   return { stats, series, reload };
 }

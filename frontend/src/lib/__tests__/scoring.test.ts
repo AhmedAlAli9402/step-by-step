@@ -30,8 +30,8 @@ describe("scoring", () => {
   });
 
   it("returns the same status messages as before", () => {
-    expect(getScoreStatusMessage(2, 10)).toBe("Keep going—4 more points to hit today's goal.");
-    expect(getScoreStatusMessage(5, 10)).toBe("Keep going—1 more point to hit today's goal.");
+    expect(getScoreStatusMessage(2, 10)).toBe("Keep going—4 more points to hit the goal.");
+    expect(getScoreStatusMessage(5, 10)).toBe("Keep going—1 more point to hit the goal.");
     expect(getScoreStatusMessage(6, 10)).toBe("You did what you had to do!");
     expect(getScoreStatusMessage(7, 10)).toBe("You did a little more than you should have—good job!");
     expect(getScoreStatusMessage(8, 10)).toBe("You're going way above the baseline—keep it rolling!");

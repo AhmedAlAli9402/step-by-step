@@ -14,6 +14,11 @@ export type Colors = {
   downSoft: string;
   accentInk: string;
   scrim: string;
+  /** Month and year goal results on the chart: lighter and deeper shades of up/down. */
+  monthUp: string;
+  monthDown: string;
+  yearUp: string;
+  yearDown: string;
 };
 
 export const COLORS: Record<ThemeName, Colors> = {
@@ -30,7 +35,11 @@ export const COLORS: Record<ThemeName, Colors> = {
     upSoft: "#10301F",
     downSoft: "#3A1519",
     accentInk: "#06140C",
-    scrim: "rgba(0,0,0,0.6)"
+    scrim: "rgba(0,0,0,0.6)",
+    monthUp: "#7CF0B4",
+    monthDown: "#FF9AA4",
+    yearUp: "#00A86B",
+    yearDown: "#C2185B"
   },
   light: {
     bg: "#F5F7FA",
@@ -45,7 +54,11 @@ export const COLORS: Record<ThemeName, Colors> = {
     upSoft: "#DDF5E8",
     downSoft: "#FBE1E4",
     accentInk: "#FFFFFF",
-    scrim: "rgba(14,19,28,0.45)"
+    scrim: "rgba(14,19,28,0.45)",
+    monthUp: "#3DBE7D",
+    monthDown: "#E46A76",
+    yearUp: "#00603A",
+    yearDown: "#8E1047"
   }
 };
 

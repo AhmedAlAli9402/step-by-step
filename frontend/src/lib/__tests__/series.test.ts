@@ -185,3 +185,69 @@ describe("chartBounds", () => {
     expect(chartBounds([])).toEqual({ lo: 0.99, hi: 1.01 });
   });
 });
+
+describe("month and year goal gaps", () => {
+  const month = (start: string, settlesOn: string, delta: number, settled = true) => ({
+    period: "month" as const, start, settlesOn, totalScore: 7, totalMax: 10, percent: 0.7, delta, settled
+  });
+  const year = (start: string, settlesOn: string, delta: number) => ({
+    period: "year" as const, start, settlesOn, totalScore: 2, totalMax: 10, percent: 0.2, delta, settled: true
+  });
+
+  it("puts settled month and year results before the day they land on, month first", () => {
+    const series = buildCandleSeries(
+      { "2026-12-31": r(0.7, 0.1), "2027-01-01": r(0.7, 0.1) },
+      "2027-01-01",
+      [year("2026-01-01", "2027-01-01", -0.12), month("2026-12-01", "2027-01-01", 0.08)]
+    );
+    expect(series.map((p) => (p.gap ? `${p.gap.period}@${p.date}` : p.date))).toEqual([
+      "2026-12-31", "month@2027-01-01", "year@2027-01-01", "2027-01-01"
+    ]);
+    expect(series[1].open).toBeCloseTo(1.1);
+    expect(series[1].close).toBeCloseTo(1.1 * 1.08);
+    expect(series[2].close).toBeCloseTo(1.1 * 1.08 * 0.88);
+    expect(series[3].open).toBeCloseTo(1.1 * 1.08 * 0.88);
+    expect(series[3].close).toBeCloseTo(1.1 * 1.08 * 0.88 * 1.1);
+  });
+
+  it("ignores periods that have not settled yet", () => {
+    const series = buildCandleSeries({ "2027-01-01": r(0.7, 0.1) }, "2027-01-01", [
+      month("2027-01-01", "2027-02-01", 0.2, false)
+    ]);
+    expect(series.some((p) => p.gap)).toBe(false);
+  });
+
+  it("starts the chart at a gap that comes before any scored day", () => {
+    const series = buildCandleSeries({}, "2027-01-02", [month("2026-12-01", "2027-01-01", 0.08)]);
+    expect(series.map((p) => (p.gap ? "gap" : p.date))).toEqual(["gap", "2027-01-01", "2027-01-02"]);
+    expect(series[2].close).toBeCloseTo(1.08);
+  });
+
+  it("leaves gaps out of the day stats", () => {
+    const series = buildCandleSeries({ "2027-01-01": r(0.3, -0.08) }, "2027-01-01", [month("2026-12-01", "2027-01-01", 0.2)]);
+    expect(computeProgressStats(series)).toMatchObject({ scoredDays: 1, greenDays: 0, bestDelta: -0.08, streak: 0 });
+  });
+
+  it("counts only days when slicing a range, keeping gaps inside it", () => {
+    const series = buildCandleSeries(
+      { "2026-12-30": r(0.7, 0.1), "2026-12-31": r(0.7, 0.1), "2027-01-01": r(0.7, 0.1) },
+      "2027-01-01",
+      [month("2026-12-01", "2027-01-01", 0.08)]
+    );
+    const sliced = sliceRange(series, "1W");
+    expect(sliced.filter((p) => !p.gap)).toHaveLength(3);
+    expect(sliced.filter((p) => p.gap)).toHaveLength(1);
+  });
+
+  it("keeps gaps as their own points when grouping, splitting the candle around them", () => {
+    const series = buildCandleSeries(
+      { "2026-12-30": r(0.7, 0.1), "2026-12-31": r(0.7, 0.1), "2027-01-01": r(0.7, 0.1), "2027-01-02": r(0.7, 0.1) },
+      "2027-01-02",
+      [month("2026-12-01", "2027-01-01", 0.08)]
+    );
+    const monthly = aggregateSeries(series, "monthly");
+    expect(monthly.map((p) => (p.gap ? "gap" : p.date))).toEqual(["2026-12-30", "gap", "2027-01-01"]);
+    expect(monthly[1].delta).toBeCloseTo(0.08);
+    expect(monthly[2].open).toBeCloseTo(monthly[1].close);
+  });
+});
