@@ -1486,9 +1486,12 @@ func shouldTrackDaily(date time.Time) bool {
 	return target.Before(todayUTC())
 }
 
+// maxScoreMax is the highest max score a task can have.
+const maxScoreMax = 50
+
 func validateScorePair(score, scoreMax int) error {
-	if scoreMax <= 0 || scoreMax > 10 {
-		return fmt.Errorf("scoreMax must be between 1 and 10")
+	if scoreMax <= 0 || scoreMax > maxScoreMax {
+		return fmt.Errorf("scoreMax must be between 1 and %d", maxScoreMax)
 	}
 	if score < 0 {
 		return errors.New("score cannot be negative")

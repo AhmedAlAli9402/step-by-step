@@ -7,6 +7,9 @@ import { FONTS, RADIUS, SPACE } from "../theme/tokens";
 import { AppText } from "./AppText";
 import { IconButton } from "./IconButton";
 
+const DEFAULT_MAX_SCORE = 10;
+const MAX_SCORE_LIMIT = 50;
+
 const useStyles = makeStyles((c) => ({
   scrim: { flex: 1, backgroundColor: c.scrim, justifyContent: "flex-end" },
   sheet: {
@@ -62,7 +65,7 @@ export function AddTaskSheet({ visible, dateLabel, heading = "New task", allowRe
   const s = useStyles();
   const { colors } = useTheme();
   const [title, setTitle] = useState("");
-  const [max, setMax] = useState(10);
+  const [max, setMax] = useState(DEFAULT_MAX_SCORE);
   const [weekly, setWeekly] = useState(false);
   const [days, setDays] = useState<number[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -71,7 +74,7 @@ export function AddTaskSheet({ visible, dateLabel, heading = "New task", allowRe
   useEffect(() => {
     if (visible) {
       setTitle("");
-      setMax(10);
+      setMax(DEFAULT_MAX_SCORE);
       setWeekly(false);
       setDays([]);
       setError(null);
@@ -121,9 +124,9 @@ export function AddTaskSheet({ visible, dateLabel, heading = "New task", allowRe
             <View style={s.row}>
               <AppText variant="label">Max score</AppText>
               <View style={s.stepper}>
-                <IconButton icon="minus" label="Decrease max score" onPress={() => setMax((m) => Math.max(1, m - 1))} />
+                <IconButton icon="minus" label="Decrease max score" repeat onPress={() => setMax((m) => Math.max(1, m - 1))} />
                 <AppText variant="numLg" style={{ minWidth: 28, textAlign: "center" }}>{max}</AppText>
-                <IconButton icon="plus" label="Increase max score" onPress={() => setMax((m) => Math.min(10, m + 1))} />
+                <IconButton icon="plus" label="Increase max score" repeat onPress={() => setMax((m) => Math.min(MAX_SCORE_LIMIT, m + 1))} />
               </View>
             </View>
             {allowRepeat && (

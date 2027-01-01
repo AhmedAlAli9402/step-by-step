@@ -184,3 +184,18 @@ func TestMonthDeltaIsCappedLikeADay(t *testing.T) {
 		t.Fatalf("empty month: %v", got)
 	}
 }
+
+func TestScoreMaxUpTo50(t *testing.T) {
+	forEachStore(t, func(t *testing.T, h http.Handler) {
+		var created Todo
+		if code := call(t, h, "POST", "/todos", map[string]any{"title": "Pages read", "dueDate": "2025-11-17", "score": 35, "scoreMax": 50}, &created); code != http.StatusCreated {
+			t.Fatalf("create with scoreMax 50: %d", code)
+		}
+		if created.ScoreMax != 50 || created.Score != 35 {
+			t.Fatalf("got score %d/%d, want 35/50", created.Score, created.ScoreMax)
+		}
+		if code := call(t, h, "POST", "/todos", map[string]any{"title": "Too big", "dueDate": "2025-11-17", "scoreMax": 51}, nil); code != http.StatusBadRequest {
+			t.Fatalf("create with scoreMax 51: %d", code)
+		}
+	})
+}

@@ -39,7 +39,7 @@ The server listens on `http://localhost:8080`, automatically ensures the `todos`
 | DELETE | /todos/{id}   | Remove a todo        |
 | GET    | /stats        | Retrieve stored day-by-day performance deltas, month and year goal results (`periodResults`) + overall score |
 
-Payloads include both a `dueDate` field in `YYYY-MM-DD` (UTC) format and `score` + `scoreMax` integers. `scoreMax` must be between 1 and 10, and `score` cannot exceed it.
+Payloads include both a `dueDate` field in `YYYY-MM-DD` (UTC) format and `score` + `scoreMax` integers. `scoreMax` must be between 1 and 50, and `score` cannot exceed it.
 
 CORS is enabled for quick local development. Data now persists in Postgres, so restarting the server keeps your tasks.
 
@@ -62,7 +62,7 @@ EXPO_PUBLIC_API_URL=http://<your-ip>:8080 npm run start
 
 The app has three tabs:
 
-- **Today** — the selected day's tasks. Step between days with the arrows or the week strip. Each task has a score slider: the base goal (60% of its max) fills most of the track and the rest is bonus, with encouraging messages as you go. The day card shows the day's percent (green at 50% or more). Use **Add task** to create a task with a max score (1–10), optionally repeating on chosen weekdays this week. Switch **Day / Month / Year** to set goals for the whole month or year: they are added and scored exactly like day tasks.
+- **Today** — the selected day's tasks. Step between days with the arrows or the week strip. Each task has a score slider: the base goal (60% of its max) fills most of the track and the rest is bonus, with encouraging messages as you go. The day card shows the day's percent (green at 50% or more). Use **Add task** to create a task with a max score (1–50, starting at 10), optionally repeating on chosen weekdays this week. Switch **Day / Month / Year** to set goals for the whole month or year: they are added and scored exactly like day tasks.
 - **Progress** — your overall score (starts at 1 and moves by each day's result, capped at ±20% per day) and a candlestick chart of it. When a month or year ends, its goals are scored like a day (also up to ±20%) and the result lands on the 1st of the next month as a gap on the chart: an outlined bar tagged **M** (lighter green or red) or **Y** (deeper green or crimson). Tap a gap to see which goal it was. Pick a range (1W–All) and whether each candle is a day, a week or a month; pinch to zoom and drag to scroll. Tap a candle for details, and tap a daily candle again to open that day. Streak, best day and green-day counts sit underneath.
 - **Calendar** — month view colored by each day's result. Tap a day to open it.
 
